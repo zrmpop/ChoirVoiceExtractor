@@ -9,6 +9,7 @@ build/
 dist/
 *.app/
 assets/icon.iconset/
+assets/candidates/
 
 # 运行时数据
 webapp/jobs/

@@ -158,6 +158,7 @@ def api_transcribe():
             return jsonify({"ok": False, "error": "未识别到音符，请检查音频或调低阈值。"}), 422
 
         bpm = float(bpm_param) if bpm_param.replace(".", "", 1).isdigit() else estimate_bpm(raw_notes)
+        bpm_source = "manual" if bpm_param.replace(".", "", 1).isdigit() else "auto"
         tonic = int(key_param) if key_param.isdigit() else infer_key(raw_notes)
         voices = int(request.form.get("voices", "3") or 3)
         if voices not in (2, 3, 4):
@@ -196,6 +197,7 @@ def api_transcribe():
                 "key": tonic,
                 "lyrics_detected": lyrics_text if auto_lyrics else "",
                 "created_at": datetime.now().isoformat(timespec="seconds"),
+                "bpm_source": bpm_source,
                 # 参数快照：历史记录里能看出当时用什么设置跑出来的，便于复现/对比
                 "params": {
                     "voices": voices,
@@ -259,6 +261,7 @@ def _history_entry(job_dir: Path) -> Optional[Dict[str, Any]]:
         "title": d.get("title") or job_dir.name,
         "created_at": created,
         "bpm": d.get("bpm"),
+        "bpm_source": d.get("bpm_source") or ("manual" if (d.get("params") or {}).get("bpm_input") else "auto"),
         "key_name": d.get("key_name"),
         "measures": d.get("measures"),
         "duration": d.get("duration"),

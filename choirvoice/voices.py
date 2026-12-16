@@ -112,10 +112,14 @@ def _voice_cost(
 
     lo, hi = preset.lows[voice], preset.highs[voice]
     center = preset.centers[voice]
+    # 越界惩罚带二次项：标准合唱总谱各声部音域是硬约束，
+    # 线性惩罚不足以阻止 Alto 被分到 D2 这类低音。
     if pitch < lo:
-        range_cost = (lo - pitch) / 12.0 * range_weight
+        d = (lo - pitch) / 12.0
+        range_cost = (d + 0.8 * d * d) * range_weight
     elif pitch > hi:
-        range_cost = (pitch - hi) / 12.0 * range_weight
+        d = (pitch - hi) / 12.0
+        range_cost = (d + 0.8 * d * d) * range_weight
     else:
         range_cost = abs(pitch - center) / 12.0 * range_weight * 0.15
 
@@ -203,7 +207,7 @@ def assign_voices(
     notes: Sequence[Note],
     preset: VoicePreset,
     beam_width: int = 48,
-    range_weight: float = 1.4,
+    range_weight: float = 3.5,
     continuity_weight: float = 0.9,
     crossing_weight: float = 1.1,
     overlap_weight: float = 5.0,

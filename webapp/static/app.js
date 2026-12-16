@@ -175,7 +175,7 @@
     const labels = (data.parts || []).map(p => p.label).join(" / ");
     $("#resultTitle").textContent = data.title;
     $("#resultMeta").textContent =
-      `${data.measures} 小节 · ${data.notes.length} 个音符 · ${data.bpm} BPM · 1=${data.key_name}` +
+      `${data.measures} 小节 · ${data.notes.length} 个音符 · ${data.bpm} BPM${data.bpm_source === "manual" ? "（手填）" : "（自动估）"} · 1=${data.key_name}` +
       ` · ${data.parts.length} 声部（${labels}）` +
       (data.lyrics_detected ? " · 已自动识别歌词" : "");
 
@@ -901,7 +901,7 @@ ${staffPages}${jianpuPages}</body></html>`;
       list.innerHTML = data.items.map(it => `
         <div class="hist-item${it.job_id === current ? " current" : ""}" data-job="${esc(it.job_id)}">
           <div class="hist-item-title"><span class="hist-item-time">${esc(histTime(it.created_at))}</span>${esc(it.title)}</div>
-          <div class="hist-item-meta">${it.measures || 0} 小节 · ${it.note_count || 0} 音符 · ${it.bpm || "?"} BPM · 1=${esc(it.key_name || "?")} · ${esc((it.parts || []).join("/")) || "—"} · ${fmt(it.duration)}</div>
+          <div class="hist-item-meta">${it.measures || 0} 小节 · ${it.note_count || 0} 音符 · ${it.bpm || "?"} BPM${it.bpm_source === "manual" ? "（手填）" : "（自动估）"} · 1=${esc(it.key_name || "?")} · ${esc((it.parts || []).join("/")) || "—"} · ${fmt(it.duration)}</div>
           <div class="hist-item-params">${esc(histParams(it.params)) || "参数未记录（旧存档）"}${it.has_print ? " · 已有 A4 打印页" : ""} · ${histSize(it.size_bytes)}</div>
           <div class="hist-item-actions">
             <button class="open" type="button">打开曲谱</button>

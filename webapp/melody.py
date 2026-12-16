@@ -174,8 +174,10 @@ def estimate_bpm(notes: Sequence[Note], default: float = 120.0) -> float:
     deltas.sort()
     median = deltas[len(deltas) // 2]
     bpm = 60.0 / median
+    # 起音间隔受复音 onset 抖动影响很大（Jambo 实测自动估 108、标准谱为 120），
+    # 只给整数结果，避免虚假精度；已知曲目速度请在界面手动填写。
     while bpm < 70:
         bpm *= 2
     while bpm > 180:
         bpm /= 2
-    return round(bpm, 1)
+    return float(round(bpm))

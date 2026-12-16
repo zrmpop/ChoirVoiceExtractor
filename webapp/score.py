@@ -20,6 +20,8 @@ _ACCIDENTALS = {1: "#1", 3: "b3", 6: "#4", 8: "b6", 10: "b7"}
 _NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 # 大调主音 → MusicXML 调号升降号数（五度圈）
 _KEY_FIFTHS = {0: 0, 1: 7, 2: 2, 3: -5, 4: 4, 5: -1, 6: 6, 7: 1, 8: -4, 9: 3, 10: -2, 11: 5}
+# 可记谱的标准时值（含附点）；用于把量化结果吸附成真实乐谱会写出的时值
+_STANDARD_BEATS = (0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0)
 
 
 @dataclass
@@ -74,6 +76,15 @@ class Score:
     preset: str
     duration: float
 
+    @property
+    def display_parts(self) -> List[Part]:
+        """合唱总谱标准行序：高声部在上（S/A/B），内部 voice 索引仍为低→高。
+
+        标准混声合唱总谱（如 Jambo SAB）从上到下依次为 Soprano / Alto / Bass，
+        而 beam search 的声部索引 0 表示最低声部，故只在展示/导出层反转。
+        """
+        return sorted(self.parts, key=lambda p: -p.voice)
+
     def as_dict(self) -> Dict[str, Any]:
         return {
             "parts": [
@@ -83,7 +94,7 @@ class Score:
                     "clef": p.clef,
                     "measures": [[n.as_dict() for n in m] for m in p.measures],
                 }
-                for p in self.parts
+                for p in self.display_parts
             ],
             "notes": [n.as_dict() for n in self.notes],
             "bpm": self.bpm,
@@ -182,6 +193,11 @@ def build_score(
                         int(round((n.offset - t0) / grid)),
                     )
                     end_grid = max(g + 1, min(end_grid, beats_per_measure * subdivisions))
+                    # 吸附到标准记谱时值：标准乐谱不会写 1.25/1.75/2.25/3.5 拍的音符，
+                    # 余下的零头由休止符吸收，仍保持每小节严格 4 拍。
+                    span = end_grid - g
+                    allowed = [int(round(v * subdivisions)) for v in _STANDARD_BEATS]
+                    end_grid = g + max([a for a in allowed if a <= span], default=1)
                     beats = (end_grid - g) / subdivisions
                     ev = ScoreNote(
                         onset=t0 + g * grid,
@@ -293,9 +309,9 @@ def export_musicxml(score: Score, output_path: str, title: str = "扒谱结果")
         "  <work><work-title>" + html.escape(title) + "</work-title></work>",
         "  <part-list>",
     ]
-    # 合唱总谱：用方括号把各声部连成一组
+    # 合唱总谱：用方括号把各声部连成一组；行序按标准总谱 S/A/B（高→低）
     lines.append('    <part-group number="1" type="start"><group-symbol>bracket</group-symbol><group-barline>yes</group-barline></part-group>')
-    for i, part in enumerate(score.parts, 1):
+    for i, part in enumerate(score.display_parts, 1):
         lines.append(
             f'    <score-part id="P{i}"><part-name>{html.escape(part.label)}</part-name>'
             f'<part-abbreviation>{html.escape(part.label[:1])}</part-abbreviation></score-part>'
@@ -303,7 +319,7 @@ def export_musicxml(score: Score, output_path: str, title: str = "扒谱结果")
     lines.append('    <part-group number="1" type="stop"/>')
     lines.append("  </part-list>")
 
-    for i, part in enumerate(score.parts, 1):
+    for i, part in enumerate(score.display_parts, 1):
         lines.append(f'  <part id="P{i}">')
         for m_idx, measure in enumerate(part.measures, 1):
             lines.append(f'    <measure number="{m_idx}">')

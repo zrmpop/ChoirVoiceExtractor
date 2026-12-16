@@ -91,9 +91,13 @@
       const data = await resp.json();
       if (!data.ok) throw new Error(data.error || "扒谱失败");
       state.result = data;
-      renderResult(data);
+      // 必须先切布局并显示结果面板，让 OSMD 在可见的宽容器里渲染；
+      // 否则 SVG 会按隐藏时的窄宽度定死，之后不再重绘，谱面就变形了
       $("#setupPanel").style.display = "none";
       $("#resultPanel").hidden = false;
+      $(".layout").classList.add("result-mode");
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await renderResult(data);
     } catch (err) {
       $("#errorBox").textContent = "出错：" + err.message;
       $("#errorBox").hidden = false;

@@ -1,4 +1,6 @@
 * { box-sizing: border-box; }
+/* 作者样式的 display 会覆盖 UA 的 [hidden]，必须显式保证 hidden 生效 */
+[hidden] { display: none !important; }
 :root {
   --bg: #f5f6f8; --card: #ffffff; --ink: #1f2430; --muted: #6b7280;
   --line: #e5e7eb; --brand: #2563eb; --brand-dark: #1d4ed8; --accent: #0f766e;
@@ -10,6 +12,8 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .badge { font-size: 11px; font-weight: 500; color: var(--accent); background: #e7f5f2; padding: 2px 8px; border-radius: 10px; margin-left: 6px; vertical-align: middle; }
 .tagline { color: var(--muted); }
 .layout { max-width: 1180px; margin: 24px auto; padding: 0 20px; display: grid; grid-template-columns: 380px 1fr; gap: 22px; align-items: start; }
+/* 出结果后设置面板隐藏，结果面板独占整行，避免被塞进 380px 的窄列导致谱面变形 */
+.layout.result-mode { grid-template-columns: minmax(0, 1fr); max-width: 1080px; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
 .section-title { margin: 0 0 16px; font-size: 17px; }
 

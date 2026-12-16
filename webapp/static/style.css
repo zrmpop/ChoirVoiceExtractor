@@ -62,18 +62,38 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .seek-wrap { flex: 1; }
 .seek-wrap input { width: 100%; }
 .follow-toggle { font-size: 12px; color: var(--muted); white-space: nowrap; }
-.notation-tabs { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
-.notation-tabs .ntab { flex: none; padding: 8px 20px; border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; }
-.notation-tabs .ntab.active { color: var(--brand); border-bottom-color: var(--brand); background: none; }
-.score-view { min-height: 200px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: #fff; }
-#osmdContainer { min-height: 180px; }
-.note-active .vf-stavenote path, .note-active .vf-stavenote rect { }
-.osmd-note-active { }
+/* ---- 三视图同屏舞台 ---- */
+.view-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.view-toggles { display: flex; gap: 14px; font-size: 13px; color: var(--muted); }
+.view-toggles label { cursor: pointer; white-space: nowrap; }
+.view-toggles input { accent-color: var(--brand); margin-right: 4px; }
+.view-modes { display: flex; gap: 6px; }
+.vmode { padding: 5px 11px; border: 1px solid var(--line); background: #fff; border-radius: 7px; cursor: pointer; font-size: 12px; color: var(--ink); }
+.vmode.active { background: var(--brand); color: #fff; border-color: var(--brand); }
 
-.jianpu-key { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+.score-stage { display: flex; flex-direction: column; gap: 10px; height: min(58vh, 660px); min-height: 420px; }
+.score-stage .pane { flex: 1 1 0; min-height: 0; }
+.score-stage[data-mode="stack"] #paneStaff { flex: 1.25 1 0; }
+.score-stage[data-mode="stack"] #paneLyrics { flex: .62 1 0; }
+.score-stage[data-mode="focus"] #paneStaff { flex: .7 1 0; }
+.score-stage[data-mode="focus"] #paneJianpu { flex: .6 1 0; }
+.score-stage[data-mode="focus"] #paneLyrics { flex: 1.6 1 0; }
+.score-stage[data-mode="columns"] { flex-direction: row; }
+.score-stage[data-mode="columns"] .pane { flex: 1 1 0; min-width: 0; }
+.pane.off { display: none; }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; overflow: hidden; }
+.pane-head { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: #f8fafc; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--ink); }
+.pane-hint { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pane-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; scroll-behavior: smooth; }
+#staffScroll { position: relative; }
+#osmdContainer { min-height: 180px; position: relative; }
+.staff-cursor { position: absolute; left: 0; right: 0; background: rgba(37, 99, 235, .08); border-left: 3px solid var(--brand); pointer-events: none; z-index: 2; }
+
+.jianpu-key { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
 /* 分声部总谱：每个 system = 4 小节 × 各声部 */
 .jianpu-lines { display: block; }
-.jp-system { margin: 0 0 20px; padding-bottom: 12px; border-bottom: 1px dashed var(--line); }
+.jp-system { margin: 0 0 18px; padding: 6px 4px 10px; border-radius: 8px; border-bottom: 1px dashed var(--line); transition: background .15s; }
+.jp-system.current { background: #f0f6ff; }
 .jp-system:last-child { border-bottom: none; }
 .jp-system-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 6px; border-bottom: 1px solid var(--line); padding-bottom: 3px; }
 .jp-part-row { display: flex; align-items: stretch; margin: 5px 0; }
@@ -81,7 +101,8 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .jp-measures { display: flex; flex: 1; min-width: 0; }
 .jp-measure { flex: 1; min-width: 0; border-left: 1px solid #9ca3af; padding-left: 6px; }
 .jp-notes { display: flex; align-items: flex-end; }
-.jp-note { display: flex; flex-direction: column; align-items: center; flex: 1; min-width: 0; padding: 2px 1px; border-radius: 5px; transition: background .1s; font-family: "Times New Roman", serif; }
+.jp-note { display: flex; flex-direction: column; align-items: center; flex: 1; min-width: 0; padding: 2px 1px; border-radius: 5px; transition: background .1s; font-family: "Times New Roman", serif; cursor: pointer; }
+.jp-note:hover { background: #eef2ff; }
 .jp-note.active { background: var(--hl); }
 .jp-rest .jp-digit { color: var(--muted); }
 .jp-dot-top, .jp-dot-bottom { height: 9px; font-size: 10px; line-height: 9px; color: var(--ink); }
@@ -94,10 +115,18 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
   fill: var(--brand) !important; stroke: var(--brand) !important;
 }
 
-.lyric-strip { display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; padding: 12px; background: #fafaf9; border-radius: 10px; }
-.strip-label { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 3px; }
-.lyric-chars { display: flex; flex-wrap: wrap; gap: 3px; }
-.lyric-char { padding: 3px 7px; border-radius: 6px; font-size: 14px; transition: background .1s; }
-.lyric-char.active { background: var(--hl); color: var(--hl-ink); font-weight: 600; }
+/* 歌词视图：与简谱 system 一一对应的逐字行 */
+.lyric-lines { font-size: 15px; line-height: 2.1; }
+.lyric-line { padding: 5px 8px; margin-bottom: 6px; border-radius: 8px; border-bottom: 1px dashed var(--line); transition: background .15s; }
+.lyric-line.current { background: #f0f6ff; }
+.lyric-line-no { font-size: 11px; color: var(--muted); margin-right: 10px; }
+.lyric-char { display: inline-block; padding: 2px 2px; border-radius: 5px; cursor: pointer; transition: background .1s, color .1s, transform .1s; }
+.lyric-char:hover { background: #eef2ff; }
+.lyric-char.active { background: var(--hl); color: var(--hl-ink); font-weight: 700; transform: scale(1.12); }
 .lyric-empty { color: var(--muted); font-size: 13px; }
+/* 大字歌词条 */
+.karaoke { position: sticky; bottom: 8px; z-index: 6; margin-top: 10px; min-height: 56px; display: flex; align-items: center; justify-content: center; gap: 2px; flex-wrap: nowrap; overflow: hidden; padding: 10px 14px; background: #111827; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
+.karaoke .k-char { flex: none; font-size: 24px; font-weight: 600; color: #9ca3af; padding: 2px 4px; border-radius: 6px; transition: all .12s; cursor: pointer; }
+.karaoke .k-char.active { color: #fbbf24; transform: scale(1.25); text-shadow: 0 0 12px rgba(251,191,36,.5); }
+.karaoke .karaoke-empty, .karaoke .k-empty { color: #6b7280; font-size: 13px; }
 .downloads { display: flex; gap: 10px; margin-top: 16px; }

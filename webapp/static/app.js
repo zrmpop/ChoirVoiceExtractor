@@ -2,16 +2,29 @@
   "use strict";
 
   const $ = (s) => document.querySelector(s);
+  const MEASURES_PER_SYSTEM = 4;
   const state = {
     file: null,
     lyricMode: "paste",
     result: null,
     osmd: null,
-    noteEls: [],       // 五线谱 SVG 音符元素，按全局 index
+    staffNoteIds: new Map(), // 全局 index → OSMD 生成的 SVG 音符 id
+    svgIdToIndex: new Map(), // 五线谱点击定位：SVG id → 全局 index
     jpEls: new Map(),  // 简谱音符元素：index → el
-    lyricEls: [],
+    lyricEls: [],      // 歌词视图里的字
+    karaokeEls: [],    // 大字歌词条里的字
     activeIndices: new Set(),
     systemsHtml: "",   // 供 A4 打印复用
+    notesByIndex: new Map(),
+    staffSystems: [],  // 五线谱每个 system 的像素位置（相对 #osmdContainer）
+    sysCount: 0,
+    sysIndex: -1,
+    syncing: false,
+    syncUntil: 0,
+    follow: true,
+    mode: "stack",
+    staffWidth: 0,
+    karaokeSys: -1,
   };
 
   // ---- 文件上传与拖放 ----
@@ -59,16 +72,26 @@
     });
   });
 
-  // ---- 谱式切换 ----
-  document.querySelectorAll(".ntab").forEach(btn => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".ntab").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      const staff = btn.dataset.score === "staff";
-      $("#staffView").hidden = !staff;
-      $("#jianpuView").hidden = staff;
+  // ---- 三视图：显示开关 / 布局模式 ----
+  const paneOf = { staff: "#paneStaff", jianpu: "#paneJianpu", lyrics: "#paneLyrics" };
+  [["#showStaff", "staff"], ["#showJianpu", "jianpu"], ["#showLyrics", "lyrics"]].forEach(([sel, key]) => {
+    $(sel).addEventListener("change", (e) => {
+      $(paneOf[key]).classList.toggle("off", !e.target.checked);
+      if (key === "staff" && e.target.checked) requestAnimationFrame(() => rerenderStaff());
+      else requestAnimationFrame(() => syncPanes(Math.max(0, state.sysIndex), true));
     });
   });
+  document.querySelectorAll(".vmode").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".vmode").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.mode = btn.dataset.mode;
+      $("#scoreStage").dataset.mode = state.mode;
+      // 容器宽度变化后 OSMD 需按新宽度重绘，否则谱面被拉伸/压扁
+      requestAnimationFrame(() => rerenderStaff());
+    });
+  });
+  $("#followChk").addEventListener("change", (e) => { state.follow = e.target.checked; });
 
   // ---- 开始扒谱 ----
   $("#startBtn").addEventListener("click", async () => {
@@ -112,12 +135,19 @@
 
   // ---- 渲染结果 ----
   async function renderResult(data) {
+    state.result = data;
     const labels = (data.parts || []).map(p => p.label).join(" / ");
     $("#resultTitle").textContent = data.title;
     $("#resultMeta").textContent =
       `${data.measures} 小节 · ${data.notes.length} 个音符 · ${data.bpm} BPM · 1=${data.key_name}` +
       ` · ${data.parts.length} 声部（${labels}）` +
       (data.lyrics_detected ? " · 已自动识别歌词" : "");
+
+    state.notesByIndex = new Map(data.notes.map(n => [n.index, n]));
+    state.sysCount = Math.ceil((data.measures || 0) / MEASURES_PER_SYSTEM);
+    state.sysIndex = -1;
+    state.karaokeSys = -1;
+    state.activeIndices = new Set();
 
     const audio = $("#audio");
     audio.src = data.audio_url;
@@ -137,6 +167,54 @@
     renderLyrics(data);
     await renderStaff(data);
     bindPlayback(data);
+    bindClickSeek();
+    bindScrollSync();
+    state.sysIndex = 0;
+    markCurrentSystem(0);
+    syncPanes(0, true);
+  }
+
+  // OSMD 不会把 MusicXML 的 note id 写进 SVG（它生成 vf-autoXXXX），
+  // 因此按 (声部, 小节, 顺序) 把 GraphicalNote 的 svgId 映射回全局 index。
+  function buildStaffNoteMap(data) {
+    const d = data || state.result;
+    const systems = state.osmd?.graphic?.MusicPages?.[0]?.MusicSystems || [];
+    if (!d || !systems.length) return;
+    state.staffNoteIds = new Map();
+    state.svgIdToIndex = new Map();
+    // 用 (小节号, 音高) 匹配：OSMD 的 halfTone 比 MIDI 低 12，且渲染顺序按 staff 而非时间
+    const gnotes = [];
+    systems.forEach(sys => {
+      (sys.GraphicalMeasures || []).forEach(staffMeasures => {
+        staffMeasures.forEach(gm => {
+          for (const se of gm.staffEntries || []) {
+            for (const gve of se.graphicalVoiceEntries || []) {
+              for (const gn of gve.notes || []) {
+                const s = gn.sourceNote;
+                const rest = s?.isRestFlag || (typeof s?.isRest === "function" && s.isRest());
+                const svgId = typeof gn.getSVGId === "function" ? gn.getSVGId() : gn.svgId;
+                const meas = s?.SourceMeasure?.MeasureNumber;
+                const pitch = typeof s?.halfTone === "number" ? s.halfTone + 12 : null;
+                if (!rest && svgId && meas && pitch != null) gnotes.push({ meas, pitch, svgId });
+              }
+            }
+          }
+        });
+      });
+    });
+    const buckets = new Map();
+    d.notes.forEach(n => {
+      const k = n.measure + ":" + n.pitch;
+      if (!buckets.has(k)) buckets.set(k, []);
+      buckets.get(k).push(n.index);
+    });
+    gnotes.forEach(g => {
+      const q = buckets.get(g.meas + ":" + g.pitch);
+      if (!q || !q.length) return;
+      const idx = q.shift();
+      state.staffNoteIds.set(idx, g.svgId);
+      state.svgIdToIndex.set("vf-" + g.svgId, idx);
+    });
   }
 
   async function renderStaff(data) {
@@ -152,16 +230,126 @@
       state.osmd = osmd;
       await osmd.load(data.musicxml_url);
       osmd.render();
-      state.noteEls = data.notes.map(n => container.querySelector(`[id="n${n.index}"]`) || null);
+      buildStaffNoteMap(data);
+      computeStaffSystems();
+      state.staffWidth = container.clientWidth;
+      observeStaffResize();
+      observeStaffRedraw();
+      ensureStaffCursor();
     } catch (e) {
       container.innerHTML = '<div class="lyric-empty">五线谱渲染失败：' + e.message + '</div>';
-      state.noteEls = [];
+      state.staffNoteIds = new Map();
+      state.staffSystems = [];
     }
   }
 
-  // ---- 分声部简谱：按 system（每 4 小节 × 各声部）编排，贴近合唱总谱 ----
-  const MEASURES_PER_SYSTEM = 4;
+  // OSMD 在字体加载/尺寸变化时会自行重绘 SVG，重绘后 id 与坐标都会变，需要重新映射
+  function observeStaffRedraw() {
+    if (state.redrawObserver || typeof MutationObserver === "undefined") return;
+    const container = $("#osmdContainer");
+    let timer = null;
+    state.redrawObserver = new MutationObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (container.querySelector("svg")) {
+          buildStaffNoteMap();
+          computeStaffSystems();
+          applyHighlights();
+          markCurrentSystem(Math.max(0, state.sysIndex));
+        }
+      }, 180);
+    });
+    state.redrawObserver.observe(container, { childList: true });
+  }
 
+  // 布局/窗口变化后重绘五线谱，并恢复高亮与联动位置
+  function rerenderStaff() {
+    if (!state.osmd || !state.result) return;
+    const container = $("#osmdContainer");
+    if (!container.clientWidth) return;
+    try {
+      state.osmd.render();
+      buildStaffNoteMap();
+      computeStaffSystems();
+      state.staffWidth = container.clientWidth;
+      applyHighlights();
+      markCurrentSystem(Math.max(0, state.sysIndex));
+      syncPanes(Math.max(0, state.sysIndex), true);
+    } catch (e) { /* 保持旧谱面 */ }
+  }
+
+  let resizeObserver = null;
+  function observeStaffResize() {
+    if (resizeObserver || typeof ResizeObserver === "undefined") return;
+    const container = $("#osmdContainer");
+    let timer = null;
+    resizeObserver = new ResizeObserver(() => {
+      const w = container.clientWidth;
+      if (w && w !== state.staffWidth) {
+        clearTimeout(timer);
+        timer = setTimeout(() => rerenderStaff(), 180);
+      }
+    });
+    resizeObserver.observe(container);
+  }
+
+  function staffCursorTop(px) {
+    return ($("#osmdContainer").offsetTop || 0) + px;
+  }
+
+  function ensureStaffCursor() {
+    // 放在滚动容器里（而不是 OSMD 的 container），OSMD 自行重绘时不会被清掉
+    const scroller = $("#staffScroll");
+    let cursor = scroller.querySelector(".staff-cursor");
+    if (!cursor) {
+      cursor = document.createElement("div");
+      cursor.className = "staff-cursor";
+      cursor.style.display = "none";
+      scroller.appendChild(cursor);
+    }
+    return cursor;
+  }
+
+  // OSMD 的 MusicSystems 边界 → 按「4 小节一段」聚合后的像素范围，
+  // 与简谱/歌词的段号一一对应，三个视图才能同步滚动到同一处。
+  function computeStaffSystems() {
+    state.staffSystems = [];
+    const svg = $("#osmdContainer svg");
+    const systems = state.osmd?.graphic?.MusicPages?.[0]?.MusicSystems || [];
+    if (!svg || !systems.length) return;
+    const nums = (svg.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+    const totalH = nums.length === 4 ? nums[3] : (svg.height?.baseVal?.value || 1000);
+    const last = systems[systems.length - 1].PositionAndShape;
+    const totalUnits = last.AbsolutePosition.y + last.Size.height + 6;
+    const scale = totalH / totalUnits;
+    const rect = svg.getBoundingClientRect();
+    const pxPerUnit = rect.height / totalH;
+    const topOffset = rect.top - $("#osmdContainer").getBoundingClientRect().top;
+    const segs = [];
+    systems.forEach((s, i) => {
+      const y0 = Math.max(0, (s.PositionAndShape.AbsolutePosition.y - 2) * scale);
+      const y1 = i + 1 < systems.length
+        ? Math.max(0, (systems[i + 1].PositionAndShape.AbsolutePosition.y - 2) * scale)
+        : totalH;
+      const y = topOffset + y0 * pxPerUnit;
+      const h = Math.max(20, (y1 - y0) * pxPerUnit);
+      const first = s.GraphicalMeasures?.[0]?.[0]?.measureNumber;
+      const seg = first ? Math.floor((first - 1) / MEASURES_PER_SYSTEM)
+                        : Math.floor(i * state.sysCount / systems.length);
+      if (!segs[seg]) segs[seg] = { y, end: y + h };
+      else segs[seg].end = Math.max(segs[seg].end, y + h);
+    });
+    const out = [];
+    let lastEnd = 0;
+    for (let i = 0; i < Math.max(state.sysCount, segs.length); i++) {
+      const s = segs[i] || { y: lastEnd, end: lastEnd + 20 };
+      out.push({ y: s.y, h: Math.max(20, s.end - s.y) });
+      lastEnd = s.end;
+    }
+    state.staffSystems = out;
+  }
+
+  // ---- 分声部简谱：按 system（每 4 小节 × 各声部）编排，贴近合唱总谱 ----
   function buildJianpuHtml(data) {
     const parts = data.parts || [];
     const total = data.measures || 0;
@@ -212,26 +400,75 @@
     });
   }
 
+  // 歌词按简谱 system 分组，和五线谱/简谱共用同一段号
   function renderLyrics(data) {
-    const wrap = $("#lyricChars");
+    const wrap = $("#lyricLines");
     wrap.innerHTML = "";
     state.lyricEls = [];
     const withLyric = data.notes.filter(n => n.lyric);
     if (!withLyric.length) {
-      wrap.innerHTML = '<span class="lyric-empty">（未包含歌词，可在上方粘贴歌词后重新扒谱）</span>';
+      wrap.innerHTML = '<span class="lyric-empty">（未包含歌词，可在新建时粘贴歌词后重新扒谱）</span>';
+      renderKaraoke(-1, -1);
       return;
     }
-    // 顶部歌词条按时间顺序去重显示（同一时刻各声部共享一个字）
+    // 按唯一时刻去重（同一时刻各声部共享一个字），并按小节归段
     const seen = new Set();
+    const chars = [];
     data.notes.forEach(n => {
       if (!n.lyric || seen.has(n.onset)) return;
       seen.add(n.onset);
-      const el = document.createElement("span");
-      el.className = "lyric-char";
-      el.textContent = n.lyric;
-      el.dataset.onset = n.onset;
-      wrap.appendChild(el);
-      state.lyricEls.push(el);
+      chars.push({ onset: n.onset, ch: n.lyric, measure: n.measure });
+    });
+    const secPerMeasure = 60 / Math.max(data.bpm, 1) * (data.beats_per_measure || 4);
+    for (let s = 0; s < state.sysCount; s++) {
+      const line = document.createElement("div");
+      line.className = "lyric-line";
+      const no = document.createElement("span");
+      no.className = "lyric-line-no";
+      no.textContent = String(s * MEASURES_PER_SYSTEM + 1);
+      line.appendChild(no);
+      chars.filter(c => c.measure == null
+        ? Math.floor(c.onset / secPerMeasure / MEASURES_PER_SYSTEM) === s
+        : Math.floor(((c.measure || 1) - 1) / MEASURES_PER_SYSTEM) === s
+      ).forEach(c => {
+        const el = document.createElement("span");
+        el.className = "lyric-char";
+        el.textContent = c.ch;
+        el.dataset.onset = c.onset;
+        el.dataset.sys = String(s);
+        line.appendChild(el);
+        state.lyricEls.push(el);
+      });
+      wrap.appendChild(line);
+    }
+    renderKaraoke(0, -1);
+  }
+
+  // 大字歌词条：显示当前段歌词，当前字放大高亮
+  function renderKaraoke(sys, onset) {
+    const box = $("#karaoke");
+    if (sys < 0 || !state.lyricEls.length) {
+      box.innerHTML = '<span class="k-empty">（未包含歌词）</span>';
+      state.karaokeEls = [];
+      state.karaokeSys = -1;
+      return;
+    }
+    if (sys !== state.karaokeSys) {
+      box.innerHTML = "";
+      state.karaokeEls = [];
+      state.lyricEls.filter(el => Number(el.dataset.sys) === sys).forEach(el => {
+        const k = document.createElement("span");
+        k.className = "k-char";
+        k.textContent = el.textContent;
+        k.dataset.onset = el.dataset.onset;
+        box.appendChild(k);
+        state.karaokeEls.push(k);
+      });
+      if (!state.karaokeEls.length) box.innerHTML = '<span class="k-empty">（本段无歌词）</span>';
+      state.karaokeSys = sys;
+    }
+    state.karaokeEls.forEach(el => {
+      el.classList.toggle("active", Math.abs(Number(el.dataset.onset) - onset) < 0.02);
     });
   }
 
@@ -240,13 +477,12 @@
   function bindPlayback(data) {
     const audio = $("#audio");
     const seek = $("#seek");
-    const follow = $("#followChk");
 
     const onTime = () => {
       $("#curTime").textContent = fmt(audio.currentTime);
       if (!audio.seeking) seek.value = String(audio.currentTime || 0);
       const active = activeNotesAt(data.notes, audio.currentTime);
-      setActive(active, follow.checked);
+      setActive(active, state.follow, audio.currentTime);
     };
     audio.addEventListener("timeupdate", onTime);
     audio.addEventListener("seeking", onTime);
@@ -255,7 +491,7 @@
       rafId = requestAnimationFrame(loop);
     });
     audio.addEventListener("pause", () => { if (rafId) cancelAnimationFrame(rafId); });
-    audio.addEventListener("ended", () => { if (rafId) cancelAnimationFrame(rafId); setActive([]); });
+    audio.addEventListener("ended", () => { if (rafId) cancelAnimationFrame(rafId); setActive([], false, audio.currentTime); });
     seek.addEventListener("input", () => { audio.currentTime = Number(seek.value); onTime(); });
   }
 
@@ -268,29 +504,176 @@
     return out;
   }
 
-  function setActive(active, follow) {
+  function measureAtTime(t, data) {
+    if (!data) return 1;
+    const secPerMeasure = 60 / Math.max(data.bpm, 1) * (data.beats_per_measure || 4);
+    return Math.max(1, Math.floor(t / secPerMeasure) + 1);
+  }
+
+  function setActive(active, follow, t) {
     const indices = new Set(active.map(n => n.index));
-    if (indices.size === state.activeIndices.size &&
-        [...indices].every(i => state.activeIndices.has(i))) return;
-    state.activeIndices = indices;
-
-    state.jpEls.forEach((el, i) => el.classList.toggle("active", indices.has(i)));
-    state.lyricEls.forEach(el => {
-      el.classList.toggle("active", active.some(n => n.lyric && n.onset === Number(el.dataset.onset)));
-    });
-    // 五线谱：直接给对应音符 SVG 元素加高亮类，适配多声部同时发声
-    state.noteEls.forEach((el, i) => {
-      if (el) el.classList.toggle("osmd-note-active", indices.has(i));
-    });
-
-    if (follow && active.length) {
-      const el = state.jpEls.get(active[0].index);
-      if (el && !$("#jianpuView").hidden) {
-        el.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
-      }
-      const first = state.lyricEls.find(e => e.classList.contains("active"));
-      if (first) first.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    const changed = indices.size !== state.activeIndices.size ||
+      ![...indices].every(i => state.activeIndices.has(i));
+    if (changed) {
+      state.activeIndices = indices;
+      applyHighlights(active);
     }
+    // 当前段：优先用发声音符的小节，休止/间隙时按时间推算
+    const measure = active.length ? active[0].measure : measureAtTime(t || 0, state.result);
+    let sys = Math.floor(((measure || 1) - 1) / MEASURES_PER_SYSTEM);
+    sys = Math.max(0, Math.min(state.sysCount - 1, sys));
+    if (sys !== state.sysIndex) {
+      state.sysIndex = sys;
+      markCurrentSystem(sys);
+      if (follow) syncPanes(sys);
+    }
+    if (changed) {
+      const cur = active.length ? active[0].onset : -1;
+      renderKaraoke(sys, cur);
+    }
+  }
+
+  function applyHighlights(active) {
+    const indices = state.activeIndices;
+    const onsets = new Set((active || [...indices].map(i => state.notesByIndex.get(i)).filter(Boolean))
+      .map(n => n.onset));
+    state.jpEls.forEach((el, i) => el.classList.toggle("active", indices.has(i)));
+    state.lyricEls.forEach(el => el.classList.toggle("active", onsets.has(Number(el.dataset.onset))));
+    // 每次实时按 id 取 SVG 元素，OSMD 重绘后也不会指向旧 DOM
+    $("#osmdContainer").querySelectorAll(".osmd-note-active")
+      .forEach(el => el.classList.remove("osmd-note-active"));
+    indices.forEach(i => {
+      const id = state.staffNoteIds.get(i);
+      if (!id) return;
+      const el = document.getElementById("vf-" + id);
+      if (el) el.classList.add("osmd-note-active");
+    });
+  }
+
+  function markCurrentSystem(sys) {
+    document.querySelectorAll(".jp-system").forEach((el, i) => el.classList.toggle("current", i === sys));
+    document.querySelectorAll(".lyric-line").forEach((el, i) => el.classList.toggle("current", i === sys));
+    const cursor = ensureStaffCursor();
+    const m = state.staffSystems[Math.min(sys, state.staffSystems.length - 1)];
+    if (m) {
+      cursor.style.display = "block";
+      cursor.style.top = staffCursorTop(m.y) + "px";
+      cursor.style.height = m.h + "px";
+    } else cursor.style.display = "none";
+    const label = `第 ${sys * MEASURES_PER_SYSTEM + 1} 小节 · ${sys + 1}/${state.sysCount} 段`;
+    $("#staffPos").textContent = label;
+    $("#jianpuPos").textContent = label;
+    $("#lyricPos").textContent = label;
+  }
+
+  // 三个视图滚到同一段（播放跟随 / 手动滚动联动共用）
+  function scrollToEl(scroller, el, bias) {
+    if (!scroller || !el) return;
+    const s = scroller.getBoundingClientRect();
+    const e = el.getBoundingClientRect();
+    const delta = e.top - s.top;
+    const top = scroller.scrollTop + delta - scroller.clientHeight * (bias == null ? 0.2 : bias);
+    scroller.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  }
+
+  function syncPanes(sys, force) {
+    if (state.syncing && !force) return;
+    sys = Math.max(0, Math.min(state.sysCount - 1, sys));
+    state.syncing = true;
+    state.syncUntil = Date.now() + 650;
+    const cursor = ensureStaffCursor();
+    const m = state.staffSystems[Math.min(sys, state.staffSystems.length - 1)];
+    if (m && !$("#paneStaff").classList.contains("off")) {
+      cursor.style.display = "block";
+      cursor.style.top = staffCursorTop(m.y) + "px";
+      cursor.style.height = m.h + "px";
+      scrollToEl($("#staffScroll"), cursor, 0.18);
+    }
+    const jp = $("#jianpuLines").querySelectorAll(".jp-system")[sys];
+    if (jp && !$("#paneJianpu").classList.contains("off")) scrollToEl($("#jianpuScroll"), jp, 0.12);
+    const ly = $("#lyricLines").querySelectorAll(".lyric-line")[sys];
+    if (ly && !$("#paneLyrics").classList.contains("off")) scrollToEl($("#lyricScroll"), ly, 0.15);
+    setTimeout(() => { state.syncing = false; }, 80);
+  }
+
+  // 手动滚动任一视图，另外两个跟到同一段（不改变播放位置）
+  function bindScrollSync() {
+    const indexFromScroll = (scroller, selector) => {
+      const items = [...scroller.querySelectorAll(selector)];
+      if (!items.length) return -1;
+      const sr = scroller.getBoundingClientRect();
+      const line = sr.top + sr.height * 0.28;
+      let idx = 0;
+      items.forEach((el, i) => { if (el.getBoundingClientRect().top <= line) idx = i; });
+      return idx;
+    };
+    const link = (sel, getter) => {
+      const sc = $(sel);
+      let timer = null;
+      sc.addEventListener("scroll", () => {
+        if (state.syncing || Date.now() < state.syncUntil) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          const i = getter();
+          if (i < 0 || i === state.sysIndex) return;
+          state.sysIndex = i;
+          markCurrentSystem(i);
+          syncPanes(i, true);
+        }, 110);
+      });
+    };
+    link("#jianpuScroll", () => indexFromScroll($("#jianpuScroll"), ".jp-system"));
+    link("#lyricScroll", () => indexFromScroll($("#lyricScroll"), ".lyric-line"));
+    link("#staffScroll", () => {
+      if (!state.staffSystems.length) return -1;
+      const sc = $("#staffScroll");
+      const c = ensureStaffCursor();
+      const center = sc.scrollTop + sc.clientHeight * 0.28 - staffCursorTop(0);
+      let idx = 0;
+      state.staffSystems.forEach((m, i) => { if (m.y <= center) idx = i; });
+      return idx;
+    });
+  }
+
+  // 点谱面/歌词任意位置 → 音频跳到对应时刻，三视图一起跟随
+  function bindClickSeek() {
+    const seek = (t) => {
+      const audio = $("#audio");
+      if (!isFinite(t)) return;
+      audio.currentTime = Math.max(0, t - 0.01);
+      const active = activeNotesAt(state.result.notes, audio.currentTime);
+      setActive(active, true, audio.currentTime);
+    };
+    $("#jianpuLines").addEventListener("click", (e) => {
+      const el = e.target.closest(".jp-note[data-index]");
+      if (!el) return;
+      const n = state.notesByIndex.get(Number(el.dataset.index));
+      if (n) seek(n.onset);
+    });
+    $("#lyricLines").addEventListener("click", (e) => {
+      const el = e.target.closest(".lyric-char[data-onset]");
+      if (el) seek(Number(el.dataset.onset));
+    });
+    $("#karaoke").addEventListener("click", (e) => {
+      const el = e.target.closest(".k-char[data-onset]");
+      if (el) seek(Number(el.dataset.onset));
+    });
+    $("#osmdContainer").addEventListener("click", (e) => {
+      let node = e.target;
+      const container = $("#osmdContainer");
+      while (node && node !== container) {
+        if (node.id) {
+          let idx = state.svgIdToIndex.get(node.id);
+          if (idx == null) idx = state.svgIdToIndex.get(node.id.replace(/-stem$/, ""));
+          if (idx != null) {
+            const n = state.notesByIndex.get(idx);
+            if (n) seek(n.onset);
+            return;
+          }
+        }
+        node = node.parentElement;
+      }
+    });
   }
 
   // ---- A4 分页打印 ----
@@ -409,7 +792,7 @@
         }
       }
     } else {
-      staffPages = `<div class="a4-page"><div class="page-title">五线谱</div><p>（五线谱未渲染，请先切到「五线谱」标签）</p></div>`;
+      staffPages = `<div class="a4-page"><div class="page-title">五线谱</div><p>（五线谱未渲染，请在视图开关中开启「五线谱」）</p></div>`;
     }
 
     return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · A4 打印</title><style>${css}</style></head>
@@ -447,5 +830,9 @@ ${staffPages}${jianpuPages}</body></html>`;
   }
 
   // 调试/复现用：允许从已有 result.json 直接渲染一次结果
-  window.__gepu = { renderResult, buildPrintHtml, buildJianpuHtml, getOsmd: () => state.osmd };
+  window.__gepu = {
+    renderResult, buildPrintHtml, buildJianpuHtml,
+    getOsmd: () => state.osmd,
+    getState: () => state,
+  };
 })();

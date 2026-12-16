@@ -17,8 +17,9 @@
 - **歌词**：粘贴歌词自动逐字对齐到各声部（推荐）/ 本地语音识别 / 不要歌词，三选一
 - **五线谱**：OSMD 渲染**多声部合唱总谱**（Bass 低音谱号、各声部独立谱表、方括号连谱、调号、小节号、每行歌词）
 - **简谱**：分声部总谱，每 system 4 小节，含数字、升降号、八度点、节奏下划线、小节线与歌词
+- **谱流式三视图同屏**：五线谱 / 简谱 / 歌词同时浏览，可勾选显示、切换「上下同屏 / 左右分栏 / 歌词聚焦」布局；底部大字歌词条逐字卡拉 OK
+- **动态跟谱播放**：播放原音频时，三视图按同一时间轴同步高亮、同步滚动到同一段（每 4 小节一段）；手动滚动任一视图其它两个联动；点谱面音符或歌词字可跳转播放位置
 - **A4 分页打印**：五线谱按 OSMD system 边界分页、简谱按 system 分组分页，`@page A4` + 页码，Cmd+P 可存储为 PDF
-- **动态跟谱播放**：播放原音频时，所有声部当前音符与歌词同步高亮
 - **导出**：多声部 MusicXML（MuseScore 可继续修谱）、音符 CSV、A4 打印页
 
 ## 快速开始
@@ -51,8 +52,9 @@ cp -R "dist/歌谱工坊.app" "."
 | 音符提取 | Spotify Basic Pitch（CoreML 本地推理） |
 | 声部分配 | beam search（音域 / 音高连续性 / 声部顺序 / 重叠惩罚） |
 | 编排层 | `webapp/score.py`：网格量化、分小节、调号/谱号、简谱与歌词 |
-| 五线谱渲染 | OpenSheetMusicDisplay (OSMD)，多 part + part-group |
+| 五线谱渲染 | OpenSheetMusicDisplay (OSMD)，多 part + part-group，脚本随 app 本地打包（无需联网） |
 | 简谱渲染 | 自绘分声部 system（4 小节/组） |
+| 三视图同步 | 按「4 小节一段」建立统一段号；OSMD MusicSystems → GraphicalNote `(小节, 音高)` → SVG id 映射；滚动联动 + 音符/歌词点击跳转 |
 | A4 打印 | `@page size A4` + OSMD system 边界切片 + `<use>` 复用 SVG |
 | 歌词 | 逐字对齐到各声部 / faster-whisper 本地识别 |
 | 音频转码 | ffmpeg（imageio-ffmpeg 静态二进制，随 app 打包） |

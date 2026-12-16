@@ -104,24 +104,40 @@
         </div>
       </div>
 
-      <div class="notation-tabs">
-        <button class="ntab active" data-score="staff" type="button">五线谱</button>
-        <button class="ntab" data-score="jianpu" type="button">简谱</button>
+      <!-- 三视图同屏：五线谱 / 简谱 / 歌词，共享同一条时间轴 -->
+      <div class="view-bar">
+        <div class="view-toggles">
+          <label><input type="checkbox" id="showStaff" checked> 五线谱</label>
+          <label><input type="checkbox" id="showJianpu" checked> 简谱</label>
+          <label><input type="checkbox" id="showLyrics" checked> 歌词</label>
+        </div>
+        <div class="view-modes">
+          <button class="vmode active" data-mode="stack" type="button">上下同屏</button>
+          <button class="vmode" data-mode="columns" type="button">左右分栏</button>
+          <button class="vmode" data-mode="focus" type="button">歌词聚焦</button>
+        </div>
       </div>
 
-      <div class="score-view" id="staffView">
-        <div id="osmdContainer"></div>
+      <div class="score-stage" id="scoreStage" data-mode="stack">
+        <section class="pane" id="paneStaff">
+          <div class="pane-head"><span>五线谱 · 合唱总谱</span><span class="pane-hint" id="staffPos"></span></div>
+          <div class="pane-body" id="staffScroll"><div id="osmdContainer"></div></div>
+        </section>
+        <section class="pane" id="paneJianpu">
+          <div class="pane-head"><span>简谱 · 分声部</span><span class="pane-hint" id="jianpuPos"></span></div>
+          <div class="pane-body" id="jianpuScroll">
+            <div class="jianpu-key" id="jianpuKey"></div>
+            <div class="jianpu-lines" id="jianpuLines"></div>
+          </div>
+        </section>
+        <section class="pane" id="paneLyrics">
+          <div class="pane-head"><span>歌词 · 逐字对齐</span><span class="pane-hint" id="lyricPos"></span></div>
+          <div class="pane-body" id="lyricScroll"><div class="lyric-lines" id="lyricLines"></div></div>
+        </section>
       </div>
 
-      <div class="score-view" id="jianpuView" hidden>
-        <div class="jianpu-key" id="jianpuKey"></div>
-        <div class="jianpu-lines" id="jianpuLines"></div>
-      </div>
-
-      <div class="lyric-strip">
-        <div class="strip-label">歌词</div>
-        <div class="lyric-chars" id="lyricChars"></div>
-      </div>
+      <!-- 大字歌词条：始终显示当前句，当前字放大高亮（谱流式卡拉 OK） -->
+      <div class="karaoke" id="karaoke"><span class="karaoke-empty" id="karaokeEmpty">（未包含歌词，可在新建时粘贴歌词）</span></div>
 
       <div class="downloads">
         <a class="btn-ghost" id="dlXml" download>下载五线谱 MusicXML</a>
@@ -131,7 +147,7 @@
     </section>
   </main>
 
-  <script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.8.7/build/opensheetmusicdisplay.min.js"></script>
+  <script src="/static/osmd.min.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

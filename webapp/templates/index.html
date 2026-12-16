@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>歌谱工坊 - 本地扒谱与动态曲谱</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">歌谱工坊 <span class="badge">本地运行</span></div>
+    <div class="tagline">拖入音频 → 五线谱 / 简谱 + 歌词 → 播放跟随</div>
+  </header>
+
+  <main class="layout">
+    <section class="panel setup" id="setupPanel">
+      <h1 class="section-title">拖入音乐开始</h1>
+      <div class="dropzone" id="dropzone">
+        <div class="dz-icon">♪</div>
+        <div class="dz-main">把音频拖到这里，或 <label class="link">点击选择文件<input type="file" id="fileInput" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.mp4"></label></div>
+        <div class="dz-sub">MP3 · WAV · M4A · FLAC · MP4（只取声音）　文件不会离开本机</div>
+      </div>
+
+      <div class="file-info" id="fileInfo" hidden>
+        <span class="fi-name" id="fileName"></span>
+        <button class="btn-ghost" id="changeBtn">更换</button>
+      </div>
+
+      <div class="options">
+        <div class="opt-row">
+          <label>歌词</label>
+          <div class="lyric-tabs">
+            <button class="tab active" data-lyric-mode="paste" type="button">粘贴歌词</button>
+            <button class="tab" data-lyric-mode="auto" type="button">自动识别</button>
+            <button class="tab" data-lyric-mode="none" type="button">不要歌词</button>
+          </div>
+        </div>
+        <textarea id="lyricsInput" class="lyrics-input" rows="3" placeholder="粘贴歌词文本，会自动逐字对齐到音符（可带 [00:12.00] 时间标签）"></textarea>
+        <div class="opt-row grid2">
+          <label>速度 BPM <span class="hint">留空自动</span></label>
+          <label>主音 <span class="hint">留空自动</span></label>
+          <input type="number" id="bpmInput" class="field" placeholder="自动" min="40" max="220">
+          <select id="keyInput" class="field">
+            <option value="">自动</option>
+            <option value="0">C</option><option value="1">C#</option><option value="2">D</option>
+            <option value="3">D#</option><option value="4">E</option><option value="5">F</option>
+            <option value="6">F#</option><option value="7">G</option><option value="8">G#</option>
+            <option value="9">A</option><option value="10">A#</option><option value="11">B</option>
+          </select>
+        </div>
+        <details class="advanced">
+          <summary>识别灵敏度</summary>
+          <div class="opt-row grid2">
+            <label>起音阈值 <span class="hint">低=更多音</span></label>
+            <label>延音阈值 <span class="hint">低=更多音</span></label>
+            <input type="number" id="onsetInput" class="field" value="0.5" step="0.05" min="0.1" max="0.9">
+            <input type="number" id="frameInput" class="field" value="0.3" step="0.05" min="0.1" max="0.9">
+          </div>
+        </details>
+      </div>
+
+      <button class="btn-primary" id="startBtn" disabled>开始扒谱</button>
+      <div class="progress" id="progress" hidden>
+        <div class="spinner"></div>
+        <span id="progressText">正在分析音频…</span>
+      </div>
+      <div class="error-box" id="errorBox" hidden></div>
+    </section>
+
+    <section class="panel result" id="resultPanel" hidden>
+      <div class="result-head">
+        <div>
+          <h2 class="result-title" id="resultTitle">扒谱结果</h2>
+          <div class="result-meta" id="resultMeta"></div>
+        </div>
+        <button class="btn-ghost" id="newBtn">+ 新建</button>
+      </div>
+
+      <div class="player">
+        <audio id="audio" controls></audio>
+        <div class="transport">
+          <span class="time" id="curTime">00:00</span>
+          <div class="seek-wrap"><input type="range" id="seek" min="0" max="100" value="0" step="0.1"></div>
+          <span class="time" id="durTime">00:00</span>
+          <label class="follow-toggle"><input type="checkbox" id="followChk" checked> 自动跟随</label>
+        </div>
+      </div>
+
+      <div class="notation-tabs">
+        <button class="ntab active" data-score="staff" type="button">五线谱</button>
+        <button class="ntab" data-score="jianpu" type="button">简谱</button>
+      </div>
+
+      <div class="score-view" id="staffView">
+        <div id="osmdContainer"></div>
+      </div>
+
+      <div class="score-view" id="jianpuView" hidden>
+        <div class="jianpu-key" id="jianpuKey"></div>
+        <div class="jianpu-lines" id="jianpuLines"></div>
+      </div>
+
+      <div class="lyric-strip">
+        <div class="strip-label">歌词</div>
+        <div class="lyric-chars" id="lyricChars"></div>
+      </div>
+
+      <div class="downloads">
+        <a class="btn-ghost" id="dlXml" download>下载五线谱 MusicXML</a>
+        <button class="btn-ghost" id="dlCsv">下载音符 CSV</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.8.7/build/opensheetmusicdisplay.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

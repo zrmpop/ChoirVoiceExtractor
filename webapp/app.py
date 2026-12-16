@@ -143,36 +143,37 @@ def api_transcribe():
         wav = to_wav(uploaded, job_dir / "input.wav")
 
         from choirvoice.transcribe import transcribe_basic_pitch
-        from melody import (
-            align_lyrics,
-            apply_jianpu,
-            estimate_bpm,
-            extract_melody,
-            infer_key,
-        )
-        from score_xml import export_musicxml_with_lyrics
+        from melody import estimate_bpm, infer_key
+        from score import build_score, export_musicxml
 
         raw_notes = transcribe_basic_pitch(
             str(wav),
-            onset_threshold=float(request.form.get("onset", "0.5") or 0.5),
-            frame_threshold=float(request.form.get("frame", "0.3") or 0.3),
+            onset_threshold=float(request.form.get("onset", "0.3") or 0.3),
+            frame_threshold=float(request.form.get("frame", "0.2") or 0.2),
         )
         if not raw_notes:
             return jsonify({"ok": False, "error": "未识别到音符，请检查音频或调低阈值。"}), 422
 
         bpm = float(bpm_param) if bpm_param.replace(".", "", 1).isdigit() else estimate_bpm(raw_notes)
         tonic = int(key_param) if key_param.isdigit() else infer_key(raw_notes)
+        voices = int(request.form.get("voices", "3") or 3)
+        if voices not in (2, 3, 4):
+            voices = 3
+        preset = request.form.get("preset", "auto").strip() or "auto"
 
-        melody = extract_melody(raw_notes, bpm=bpm)
         if auto_lyrics and not lyrics_text:
             lyrics_text = transcribe_whisper(wav)
-        melody = align_lyrics(melody, lyrics_text)
-        melody = apply_jianpu(melody, tonic)
 
-        xml_path = job_dir / "score.musicxml"
-        export_musicxml_with_lyrics(
-            melody, str(xml_path), bpm=bpm, title=Path(audio_file.filename).stem
+        score = build_score(
+            raw_notes,
+            bpm=bpm,
+            tonic=tonic,
+            voices=voices,
+            preset=preset,
+            lyrics_text=lyrics_text,
         )
+        xml_path = job_dir / "score.musicxml"
+        export_musicxml(score, str(xml_path), title=Path(audio_file.filename).stem)
 
         # 复制音频供前端播放（保留上传的原始文件）
         play_name = "audio" + (suffix if suffix.lower() in (".wav", ".mp3", ".m4a", ".ogg", ".flac") else ".wav")
@@ -182,8 +183,7 @@ def api_transcribe():
 
             shutil.copyfile(uploaded, play_path)
 
-        return jsonify(
-            {
+        payload = {
                 "ok": True,
                 "job_id": job_id,
                 "title": Path(audio_file.filename).stem,
@@ -191,14 +191,30 @@ def api_transcribe():
                 "musicxml_url": f"/jobs/{job_id}/score.musicxml",
                 "bpm": bpm,
                 "key": tonic,
-                "notes": [n.as_dict() for n in melody],
                 "lyrics_detected": lyrics_text if auto_lyrics else "",
-                "duration": round(melody[-1].offset + 0.5, 2) if melody else 0,
+                **score.as_dict(),
             }
-        )
+        import json
+        (job_dir / "result.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return jsonify(payload)
     except Exception as exc:
         traceback.print_exc()
         return jsonify({"ok": False, "error": str(exc) or exc.__class__.__name__}), 500
+
+
+@app.route("/api/save-print/<job_id>", methods=["POST"])
+def api_save_print(job_id: str):
+    """保存前端生成的 A4 分页打印页，返回可打开的 URL。"""
+    # 支持表单字段或直接 POST 原始 HTML（大内容用后者更稳）
+    html = request.form.get("html") or request.get_data(as_text=True) or ""
+    if not html.strip():
+        return jsonify({"ok": False, "error": "打印内容为空"}), 400
+    job_dir = JOBS / job_id
+    if not job_dir.is_dir():
+        return jsonify({"ok": False, "error": "任务不存在"}), 404
+    target = job_dir / "print.html"
+    target.write_text(html, encoding="utf-8")
+    return jsonify({"ok": True, "url": f"/jobs/{job_id}/print.html"})
 
 
 @app.route("/jobs/<job_id>/<filename>")

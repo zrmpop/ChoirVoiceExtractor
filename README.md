@@ -12,11 +12,14 @@
 ## 功能
 
 - **拖入音频**：MP3 / WAV / M4A / FLAC / MP4，内置 ffmpeg 自动转码
-- **本地 AI 扒谱**：Basic Pitch（CoreML 本地推理）提取主旋律音符
-- **歌词**：粘贴歌词自动逐字对齐到音符（推荐）/ 本地语音识别 / 不要歌词，三选一
-- **两种谱式**：五线谱（OSMD 渲染 MusicXML）与简谱（数字 + 升降号 + 八度点 + 节奏下划线）标签切换
-- **动态跟谱播放**：播放原音频时，当前音符与歌词同步高亮，谱面自动跟随滚动
-- **导出**：五线谱 MusicXML（MuseScore 可继续修谱）、音符 CSV
+- **本地 AI 扒谱**：Basic Pitch（CoreML 本地推理）提取复音音符，再用 beam search 分配到 **2 / 3 / 4 声部**
+- **声部编排**：SAB、SATB、SSA、TTBB、SA、TB 预设或自动匹配；按 BPM 网格量化、严格 4/4 分小节，自动推断调号与 BPM
+- **歌词**：粘贴歌词自动逐字对齐到各声部（推荐）/ 本地语音识别 / 不要歌词，三选一
+- **五线谱**：OSMD 渲染**多声部合唱总谱**（Bass 低音谱号、各声部独立谱表、方括号连谱、调号、小节号、每行歌词）
+- **简谱**：分声部总谱，每 system 4 小节，含数字、升降号、八度点、节奏下划线、小节线与歌词
+- **A4 分页打印**：五线谱按 OSMD system 边界分页、简谱按 system 分组分页，`@page A4` + 页码，Cmd+P 可存储为 PDF
+- **动态跟谱播放**：播放原音频时，所有声部当前音符与歌词同步高亮
+- **导出**：多声部 MusicXML（MuseScore 可继续修谱）、音符 CSV、A4 打印页
 
 ## 快速开始
 
@@ -46,31 +49,35 @@ cp -R "dist/歌谱工坊.app" "."
 | 环节 | 方案 |
 |---|---|
 | 音符提取 | Spotify Basic Pitch（CoreML 本地推理） |
-| 五线谱渲染 | OpenSheetMusicDisplay (OSMD) |
-| 歌词 | 逐字对齐 / faster-whisper 本地识别 |
+| 声部分配 | beam search（音域 / 音高连续性 / 声部顺序 / 重叠惩罚） |
+| 编排层 | `webapp/score.py`：网格量化、分小节、调号/谱号、简谱与歌词 |
+| 五线谱渲染 | OpenSheetMusicDisplay (OSMD)，多 part + part-group |
+| 简谱渲染 | 自绘分声部 system（4 小节/组） |
+| A4 打印 | `@page size A4` + OSMD system 边界切片 + `<use>` 复用 SVG |
+| 歌词 | 逐字对齐到各声部 / faster-whisper 本地识别 |
 | 音频转码 | ffmpeg（imageio-ffmpeg 静态二进制，随 app 打包） |
 | 后端 | Flask + pywebview 原生窗口 |
 | 打包 | PyInstaller（BUNDLE 模式） |
-| 声部分配 | beam search（音域 / 音高连续性 / 声部顺序 / 重叠惩罚） |
 
 ## 项目结构
 
 - `desktop.py` — 桌面窗口入口（pywebview + 后台 Flask）
 - `歌谱工坊.spec` — PyInstaller 打包配置
 - `webapp/app.py` — Flask 后端（上传、转码、扒谱、出谱）
-- `webapp/melody.py` — 主旋律提取、歌词对齐、简谱转换
-- `webapp/score_xml.py` — 带歌词与同步标记的 MusicXML 生成
+- `webapp/score.py` — 多声部编排核心：声部分配、网格量化、分小节、多 part MusicXML、简谱/歌词数据
+- `webapp/melody.py` — BPM / 主音估计等辅助函数（`score_xml.py` 为旧版单声部生成器，已不使用）
 - `webapp/templates/` + `webapp/static/` — 前端界面
 - `choirvoice/` — Basic Pitch 扒谱内核与多声部分配
 - `assets/` — app 图标源文件与 `.icns`
 
 ## 局限
 
-这是「AI 提音符 + 逐字对齐歌词」的**可用初稿**，不是出版级排版：
+这是「AI 提复音音符 + 算法分声部 + 逐字对齐歌词」的**可用初稿**，不是出版级排版：
 
-- 主旋律提取取同一时刻最高音符作为旋律线，复杂和弦 / 复音会简化为单旋律
-- 同音、节奏边界、歌词对齐建议在 MuseScore 里人工校对
-- 简谱为本工具自绘，五线谱由 OSMD 渲染
+- 声部分配是依据音域与音高连续性的算法推断，不是训练好的合唱转录模型；声部交叉、同音区仍可能归错
+- 识别密度受音频质量与阈值影响，可在「识别灵敏度」里调整（默认起音 0.3 / 延音 0.2）
+- 节奏边界、歌词对齐建议在 MuseScore 里人工校对
+- 简谱为本工具自绘，五线谱由 OSMD 渲染；A4 打印页由前端生成后 Cmd+P 存为 PDF
 
 ## 作者
 

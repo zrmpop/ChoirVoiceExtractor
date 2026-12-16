@@ -48,13 +48,31 @@
             <option value="9">A</option><option value="10">A#</option><option value="11">B</option>
           </select>
         </div>
+        <div class="opt-row grid2">
+          <label>声部数 <span class="hint">合唱</span></label>
+          <label>编排预设</label>
+          <select id="voicesInput" class="field">
+            <option value="2">2 声部</option>
+            <option value="3" selected>3 声部（SAB）</option>
+            <option value="4">4 声部</option>
+          </select>
+          <select id="presetInput" class="field">
+            <option value="auto" selected>自动匹配</option>
+            <option value="sab">SAB（Bass/Alto/Soprano）</option>
+            <option value="satb">SATB</option>
+            <option value="ssa">SSA</option>
+            <option value="ttbb">TTBB</option>
+            <option value="sa">SA</option>
+            <option value="tb">TB</option>
+          </select>
+        </div>
         <details class="advanced">
           <summary>识别灵敏度</summary>
           <div class="opt-row grid2">
             <label>起音阈值 <span class="hint">低=更多音</span></label>
             <label>延音阈值 <span class="hint">低=更多音</span></label>
-            <input type="number" id="onsetInput" class="field" value="0.5" step="0.05" min="0.1" max="0.9">
-            <input type="number" id="frameInput" class="field" value="0.3" step="0.05" min="0.1" max="0.9">
+            <input type="number" id="onsetInput" class="field" value="0.3" step="0.05" min="0.1" max="0.9">
+            <input type="number" id="frameInput" class="field" value="0.2" step="0.05" min="0.1" max="0.9">
           </div>
         </details>
       </div>
@@ -108,6 +126,7 @@
       <div class="downloads">
         <a class="btn-ghost" id="dlXml" download>下载五线谱 MusicXML</a>
         <button class="btn-ghost" id="dlCsv">下载音符 CSV</button>
+        <button class="btn-ghost" id="printBtn">A4 打印 / 分页预览</button>
       </div>
     </section>
   </main>

@@ -71,15 +71,28 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .osmd-note-active { }
 
 .jianpu-key { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
-.jianpu-lines { display: flex; flex-wrap: wrap; gap: 4px 2px; align-content: flex-start; }
-.jp-note { display: flex; flex-direction: column; align-items: center; min-width: 30px; padding: 4px 3px; border-radius: 6px; transition: background .1s; }
+/* 分声部总谱：每个 system = 4 小节 × 各声部 */
+.jianpu-lines { display: block; }
+.jp-system { margin: 0 0 20px; padding-bottom: 12px; border-bottom: 1px dashed var(--line); }
+.jp-system:last-child { border-bottom: none; }
+.jp-system-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 6px; border-bottom: 1px solid var(--line); padding-bottom: 3px; }
+.jp-part-row { display: flex; align-items: stretch; margin: 5px 0; }
+.jp-part-name { width: 28px; flex: none; font-weight: 700; font-size: 13px; color: var(--accent); display: flex; align-items: center; }
+.jp-measures { display: flex; flex: 1; min-width: 0; }
+.jp-measure { flex: 1; min-width: 0; border-left: 1px solid #9ca3af; padding-left: 6px; }
+.jp-notes { display: flex; align-items: flex-end; }
+.jp-note { display: flex; flex-direction: column; align-items: center; flex: 1; min-width: 0; padding: 2px 1px; border-radius: 5px; transition: background .1s; font-family: "Times New Roman", serif; }
 .jp-note.active { background: var(--hl); }
-.jp-dot-top { height: 8px; font-size: 10px; line-height: 8px; color: var(--ink); }
-.jp-digit { font-size: 20px; font-weight: 600; line-height: 1.1; font-family: "Times New Roman", serif; }
+.jp-rest .jp-digit { color: var(--muted); }
+.jp-dot-top, .jp-dot-bottom { height: 9px; font-size: 10px; line-height: 9px; color: var(--ink); }
+.jp-digit { font-size: 20px; font-weight: 600; line-height: 1.15; }
 .jp-under { height: 8px; display: flex; align-items: flex-start; justify-content: center; }
-.jp-under .bar { width: 18px; border-top: 2px solid var(--ink); margin-top: 2px; }
-.jp-bar { width: 1px; align-self: stretch; background: var(--line); margin: 0 3px; }
-.jp-dot-bottom { height: 8px; font-size: 10px; line-height: 8px; }
+.jp-under .bar { width: 16px; border-top: 2px solid var(--ink); margin-top: 2px; }
+.jp-lyric { height: 18px; font-size: 12px; line-height: 18px; font-family: -apple-system, "PingFang SC", sans-serif; color: var(--ink); white-space: nowrap; }
+/* 五线谱同步高亮 */
+.osmd-note-active path, .osmd-note-active rect, .osmd-note-active ellipse, .osmd-note-active circle {
+  fill: var(--brand) !important; stroke: var(--brand) !important;
+}
 
 .lyric-strip { display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; padding: 12px; background: #fafaf9; border-radius: 10px; }
 .strip-label { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 3px; }

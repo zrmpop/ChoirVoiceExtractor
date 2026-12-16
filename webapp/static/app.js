@@ -27,7 +27,17 @@
     karaokeSys: -1,
   };
 
-  // ---- 文件上传与拖放 ----
+  // 等一帧让结果面板真正可见/宽度定下来；后台或离屏窗口 rAF 可能不触发，故加超时兜底
+  function nextPaint() {
+    return new Promise(resolve => {
+      let done = false;
+      const fire = () => { if (!done) { done = true; resolve(); } };
+      requestAnimationFrame(() => requestAnimationFrame(fire));
+      setTimeout(fire, 120);
+    });
+  }
+
+  // ---- 上传文件与拖放 ----
   const dropzone = $("#dropzone");
   const fileInput = $("#fileInput");
 
@@ -91,6 +101,32 @@
       requestAnimationFrame(() => rerenderStaff());
     });
   });
+  // 一键单独看：复用上面的显示开关，单面板自动占满整个舞台
+  const soloMap = {
+    all: ["#showStaff", "#showJianpu", "#showLyrics"],
+    staff: ["#showStaff"], jianpu: ["#showJianpu"], lyrics: ["#showLyrics"],
+  };
+  const soloChks = ["#showStaff", "#showJianpu", "#showLyrics"];
+  document.querySelectorAll(".solo").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const on = new Set(soloMap[btn.dataset.solo] || soloMap.all);
+      soloChks.forEach(sel => {
+        const el = $(sel);
+        const want = on.has(sel);
+        if (el.checked !== want) { el.checked = want; el.dispatchEvent(new Event("change")); }
+      });
+      document.querySelectorAll(".solo").forEach(b => b.classList.toggle("active", b === btn));
+      // 左右分栏对单面板没有意义，自动切回上下同屏
+      if (btn.dataset.solo !== "all" && state.mode !== "stack") {
+        document.querySelector('.vmode[data-mode="stack"]')?.click();
+      }
+      requestAnimationFrame(() => rerenderStaff());
+    });
+  });
+  // 手动改复选框时取消「快速切换」的高亮
+  soloChks.forEach(sel => $(sel).addEventListener("change", () => {
+    document.querySelectorAll(".solo").forEach(b => b.classList.remove("active"));
+  }));
   $("#followChk").addEventListener("change", (e) => { state.follow = e.target.checked; });
 
   // ---- 开始扒谱 ----
@@ -122,7 +158,7 @@
       $("#setupPanel").style.display = "none";
       $("#resultPanel").hidden = false;
       $(".layout").classList.add("result-mode");
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextPaint();
       await renderResult(data);
     } catch (err) {
       $("#errorBox").textContent = "出错：" + err.message;
@@ -166,12 +202,10 @@
     renderJianpu(data);
     renderLyrics(data);
     await renderStaff(data);
-    bindPlayback(data);
-    bindClickSeek();
-    bindScrollSync();
     state.sysIndex = 0;
     markCurrentSystem(0);
     syncPanes(0, true);
+    refreshBadge();
   }
 
   // OSMD 不会把 MusicXML 的 note id 写进 SVG（它生成 vf-autoXXXX），
@@ -474,14 +508,17 @@
 
   // ---- 播放同步：按时间找出所有声部当前同时响的音符 ----
   let rafId = null;
-  function bindPlayback(data) {
+  // 只绑定一次；打开历史任务时用 state.result 取当前数据，避免重复监听旧任务
+  function bindPlayback() {
     const audio = $("#audio");
     const seek = $("#seek");
 
     const onTime = () => {
       $("#curTime").textContent = fmt(audio.currentTime);
       if (!audio.seeking) seek.value = String(audio.currentTime || 0);
-      const active = activeNotesAt(data.notes, audio.currentTime);
+      const d = state.result;
+      if (!d) return;
+      const active = activeNotesAt(d.notes, audio.currentTime);
       setActive(active, state.follow, audio.currentTime);
     };
     audio.addEventListener("timeupdate", onTime);
@@ -635,11 +672,11 @@
     });
   }
 
-  // 点谱面/歌词任意位置 → 音频跳到对应时刻，三视图一起跟随
+  // 点谱面/歌词任意位置 → 音频跳到对应时刻，三视图一起跟随（同样只绑一次）
   function bindClickSeek() {
     const seek = (t) => {
       const audio = $("#audio");
-      if (!isFinite(t)) return;
+      if (!isFinite(t) || !state.result) return;
       audio.currentTime = Math.max(0, t - 0.01);
       const active = activeNotesAt(state.result.notes, audio.currentTime);
       setActive(active, true, audio.currentTime);
@@ -801,6 +838,127 @@
 ${staffPages}${jianpuPages}</body></html>`;
   }
 
+  // ---- 最近扒谱（历史记录） ----
+  const histDrawer = $("#histDrawer");
+  const histMask = $("#histMask");
+
+  function openHistory() {
+    histDrawer.hidden = false;
+    histMask.hidden = false;
+    loadHistory();
+  }
+  function closeHistory() {
+    histDrawer.hidden = true;
+    histMask.hidden = true;
+  }
+  $("#histBtn").addEventListener("click", openHistory);
+  $("#histClose").addEventListener("click", closeHistory);
+  histMask.addEventListener("click", closeHistory);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeHistory(); });
+
+  function histTime(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(iso || "");
+    return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}` : (iso || "");
+  }
+  function histSize(bytes) {
+    const b = Number(bytes || 0);
+    return b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+  }
+  function histParams(p) {
+    if (!p) return "";
+    const bits = [];
+    if (p.voices) bits.push(p.voices + " 声部");
+    if (p.preset && p.preset !== "auto") bits.push(String(p.preset).toUpperCase());
+    if (p.onset != null && p.frame != null) bits.push(`灵敏度 ${p.onset}/${p.frame}`);
+    return bits.join(" · ");
+  }
+
+  async function refreshBadge() {
+    try {
+      const d = await (await fetch("/api/history")).json();
+      if (!d.ok) return;
+      $("#histBadge").textContent = d.items.length || "";
+      $("#histBadge").hidden = !d.items.length;
+    } catch (e) { /* 离线或首次启动，忽略 */ }
+  }
+
+  async function loadHistory() {
+    const list = $("#histList");
+    try {
+      const data = await (await fetch("/api/history")).json();
+      if (!data.ok) throw new Error(data.error || "读取失败");
+      $("#histCount").textContent = data.items.length ? `${data.items.length} 项` : "";
+      $("#histBadge").textContent = data.items.length || "";
+      $("#histBadge").hidden = !data.items.length;
+      $("#histFoot").textContent = data.items.length
+        ? `本机存档共 ${histSize(data.total_bytes)}，全部保存在本地，不会上传`
+        : "";
+      if (!data.items.length) {
+        list.innerHTML = '<div class="hist-empty">还没有历史记录<br>拖入音频完成一次扒谱后，这里会自动保存结果</div>';
+        return;
+      }
+      const current = state.result?.job_id;
+      list.innerHTML = data.items.map(it => `
+        <div class="hist-item${it.job_id === current ? " current" : ""}" data-job="${esc(it.job_id)}">
+          <div class="hist-item-title"><span class="hist-item-time">${esc(histTime(it.created_at))}</span>${esc(it.title)}</div>
+          <div class="hist-item-meta">${it.measures || 0} 小节 · ${it.note_count || 0} 音符 · ${it.bpm || "?"} BPM · 1=${esc(it.key_name || "?")} · ${esc((it.parts || []).join("/")) || "—"} · ${fmt(it.duration)}</div>
+          <div class="hist-item-params">${esc(histParams(it.params)) || "参数未记录（旧存档）"}${it.has_print ? " · 已有 A4 打印页" : ""} · ${histSize(it.size_bytes)}</div>
+          <div class="hist-item-actions">
+            <button class="open" type="button">打开曲谱</button>
+            ${it.has_print ? `<a href="/jobs/${esc(it.job_id)}/print.html" target="_blank">打印页</a>` : ""}
+            <button class="del" type="button">删除</button>
+          </div>
+        </div>`).join("");
+    } catch (e) {
+      list.innerHTML = `<div class="hist-empty">读取历史失败：${esc(e.message)}</div>`;
+    }
+  }
+
+  $("#histList").addEventListener("click", async (e) => {
+    const item = e.target.closest(".hist-item");
+    if (!item) return;
+    const id = item.dataset.job;
+    const del = e.target.closest(".del");
+    if (del) {
+      // 两段式确认，避免 pywebview 里系统 confirm 被吞掉
+      if (del.dataset.confirm !== "1") {
+        del.dataset.confirm = "1";
+        del.textContent = "再点一次确认";
+        setTimeout(() => { if (del.isConnected) { del.dataset.confirm = ""; del.textContent = "删除"; } }, 4000);
+        return;
+      }
+      try {
+        const r = await (await fetch(`/api/history/${id}`, { method: "DELETE" })).json();
+        if (!r.ok) throw new Error(r.error || "删除失败");
+        if (state.result?.job_id === id) { location.reload(); return; }
+        await loadHistory();
+      } catch (err) { alert("删除失败：" + err.message); }
+      return;
+    }
+    if (e.target.closest("a")) return;
+    await openJob(id);
+  });
+
+  // 从已有 result.json 直接恢复整套三视图，无需重新跑模型
+  async function openJob(jobId) {
+    try {
+      const resp = await fetch(`/jobs/${jobId}/result.json`);
+      if (!resp.ok) throw new Error("存档不存在");
+      const data = await resp.json();
+      if (!data.ok) throw new Error("存档数据不完整");
+      $("#setupPanel").style.display = "none";
+      $("#resultPanel").hidden = false;
+      $(".layout").classList.add("result-mode");
+      $("#errorBox").hidden = true;
+      await nextPaint();
+      await renderResult(data);
+      closeHistory();
+    } catch (err) {
+      alert("打开失败：" + err.message);
+      await loadHistory();
+    }
+  }
+
   // ---- CSV 下载 ----
   $("#dlCsv").addEventListener("click", () => {
     if (!state.result) return;
@@ -829,9 +987,16 @@ ${staffPages}${jianpuPages}</body></html>`;
     return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
   }
 
+  // 全局事件只绑定一次；切换历史任务靠 state.result 提供当前数据
+  bindPlayback();
+  bindClickSeek();
+  bindScrollSync();
+  refreshBadge();
+
   // 调试/复现用：允许从已有 result.json 直接渲染一次结果
   window.__gepu = {
     renderResult, buildPrintHtml, buildJianpuHtml,
+    loadHistory, openHistory, openJob,
     getOsmd: () => state.osmd,
     getState: () => state,
   };

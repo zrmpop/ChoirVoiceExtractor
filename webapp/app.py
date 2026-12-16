@@ -9,11 +9,14 @@
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import traceback
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -146,10 +149,10 @@ def api_transcribe():
         from melody import estimate_bpm, infer_key
         from score import build_score, export_musicxml
 
+        onset = float(request.form.get("onset", "0.3") or 0.3)
+        frame = float(request.form.get("frame", "0.2") or 0.2)
         raw_notes = transcribe_basic_pitch(
-            str(wav),
-            onset_threshold=float(request.form.get("onset", "0.3") or 0.3),
-            frame_threshold=float(request.form.get("frame", "0.2") or 0.2),
+            str(wav), onset_threshold=onset, frame_threshold=frame
         )
         if not raw_notes:
             return jsonify({"ok": False, "error": "未识别到音符，请检查音频或调低阈值。"}), 422
@@ -192,6 +195,17 @@ def api_transcribe():
                 "bpm": bpm,
                 "key": tonic,
                 "lyrics_detected": lyrics_text if auto_lyrics else "",
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+                # 参数快照：历史记录里能看出当时用什么设置跑出来的，便于复现/对比
+                "params": {
+                    "voices": voices,
+                    "preset": preset,
+                    "onset": onset,
+                    "frame": frame,
+                    "bpm_input": bpm_param or "",
+                    "key_input": key_param or "",
+                    "lyric_mode": "auto" if auto_lyrics else ("paste" if lyrics_text else "none"),
+                },
                 **score.as_dict(),
             }
         import json
@@ -215,6 +229,81 @@ def api_save_print(job_id: str):
     target = job_dir / "print.html"
     target.write_text(html, encoding="utf-8")
     return jsonify({"ok": True, "url": f"/jobs/{job_id}/print.html"})
+
+
+def _history_entry(job_dir: Path) -> Optional[Dict[str, Any]]:
+    """从任务目录读一份轻量摘要；无 result.json 的目录视为未完成，不显示。"""
+    import json
+
+    rp = job_dir / "result.json"
+    if not rp.is_file():
+        return None
+    try:
+        d = json.loads(rp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not d.get("ok"):
+        return None
+    # 老任务没有 created_at，用 result.json 的修改时间兜底
+    created = d.get("created_at") or datetime.fromtimestamp(rp.stat().st_mtime).isoformat(timespec="seconds")
+    try:
+        size = sum(f.stat().st_size for f in job_dir.iterdir() if f.is_file())
+    except OSError:
+        size = 0
+    parts = [p.get("label") for p in (d.get("parts") or []) if isinstance(p, dict)]
+    params = d.get("params") or {
+        "voices": len(parts), "preset": d.get("preset"), "onset": None, "frame": None
+    }
+    return {
+        "job_id": d.get("job_id") or job_dir.name,
+        "title": d.get("title") or job_dir.name,
+        "created_at": created,
+        "bpm": d.get("bpm"),
+        "key_name": d.get("key_name"),
+        "measures": d.get("measures"),
+        "duration": d.get("duration"),
+        "note_count": len(d.get("notes") or []),
+        "parts": parts,
+        "params": params,
+        "has_print": (job_dir / "print.html").is_file(),
+        "size_bytes": size,
+    }
+
+
+@app.route("/api/history")
+def api_history():
+    """最近扒谱列表，按创建时间倒序；只扫描本机 JOBS 目录。"""
+    items = []
+    try:
+        for job_dir in JOBS.iterdir():
+            if not job_dir.is_dir() or job_dir.name.startswith("."):
+                continue
+            entry = _history_entry(job_dir)
+            if entry:
+                items.append(entry)
+    except OSError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    items.sort(key=lambda e: e["created_at"] or "", reverse=True)
+    return jsonify({
+        "ok": True,
+        "items": items,
+        "total_bytes": sum(e["size_bytes"] for e in items),
+    })
+
+
+@app.route("/api/history/<job_id>", methods=["DELETE"])
+def api_history_delete(job_id: str):
+    """删除一个历史任务（含音频、谱面与打印页）。"""
+    if not re.fullmatch(r"[0-9a-f]{12}", job_id):
+        return jsonify({"ok": False, "error": "无效的任务编号"}), 400
+    job_dir = JOBS / job_id
+    if not job_dir.is_dir():
+        return jsonify({"ok": False, "error": "任务不存在"}), 404
+    try:
+        shutil.rmtree(job_dir)
+    except OSError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    return jsonify({"ok": True})
 
 
 @app.route("/jobs/<job_id>/<filename>")

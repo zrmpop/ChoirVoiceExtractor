@@ -10,6 +10,7 @@
   <header class="topbar">
     <div class="brand">歌谱工坊 <span class="badge">本地运行</span></div>
     <div class="tagline">拖入音频 → 五线谱 / 简谱 + 歌词 → 播放跟随</div>
+    <button class="btn-ghost hist-btn" id="histBtn" type="button">历史记录 <span class="hist-badge" id="histBadge" hidden></span></button>
   </header>
 
   <main class="layout">
@@ -118,6 +119,14 @@
         </div>
       </div>
 
+      <div class="solo-bar">
+        <span class="solo-label">快速切换</span>
+        <button class="solo active" data-solo="all" type="button">全部同屏</button>
+        <button class="solo" data-solo="staff" type="button">只看五线谱</button>
+        <button class="solo" data-solo="jianpu" type="button">只看简谱</button>
+        <button class="solo" data-solo="lyrics" type="button">只看歌词</button>
+      </div>
+
       <div class="score-stage" id="scoreStage" data-mode="stack">
         <section class="pane" id="paneStaff">
           <div class="pane-head"><span>五线谱 · 合唱总谱</span><span class="pane-hint" id="staffPos"></span></div>
@@ -146,6 +155,17 @@
       </div>
     </section>
   </main>
+
+  <!-- 最近扒谱：固定抽屉，不占主布局宽度，避免影响 OSMD 谱面渲染 -->
+  <div class="hist-mask" id="histMask" hidden></div>
+  <aside class="hist-drawer" id="histDrawer" hidden>
+    <div class="hist-head">
+      <div><strong>最近扒谱</strong><span class="hist-count" id="histCount"></span></div>
+      <button class="btn-ghost" id="histClose" type="button">关闭</button>
+    </div>
+    <div class="hist-list" id="histList"></div>
+    <div class="hist-foot" id="histFoot"></div>
+  </aside>
 
   <script src="/static/osmd.min.js"></script>
   <script src="/static/app.js"></script>

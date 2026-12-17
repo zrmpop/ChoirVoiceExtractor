@@ -143,15 +143,15 @@ export_musicxml(build_score(load_raw_notes(),bpm=120.,tonic=4,voices=3,preset='s
 - 模型首次运行需联网从 Hugging Face 下载到 `~/.cache/huggingface/hub`，之后完全离线；也可用环境变量 `GEPU_WHISPER_MODEL` / `GEPU_WHISPER_CACHE` 覆盖
 - 结果页提供「复制识别文本」，建议人工修正后用「粘贴歌词」重跑，或用「AI 校对」逐条核对
 - 清晰独唱 / 单声部人声的识别率会明显高于三声部合唱；要根治仍需先做人声分离（见竞品分析方向 ①）
-- **打包版 `.app` 需重新执行 PyInstaller 才会带上 faster-whisper 依赖**；在此之前 `.app` 里选「自动识别」会明确提示「未安装本地语音识别依赖」，不会静默失败。源码运行（`.venv/bin/python webapp/app.py`）已完整可用
+- 打包版 `.app` 已重新用 PyInstaller 打包并内置 faster-whisper / ctranslate2 / av / onnxruntime（体积由约 413 MB 增至 624 MB）；模型文件不打包，首次运行仍按上面的缓存路径下载。实测新打包版 `/api/lyrics-status` 返回就绪，真实转录 HTTP 200 / 143s 识别出 280 字、213 个音符带歌词
 
 ## 打包版同步（开发用）
 
 改完源码后运行 `.venv/bin/python tools/sync_app.py`：把源文件同步到两个 `.app` 的 `Frameworks/` 与 `Resources/`（同名文件互为硬链接）、强制重编译 `__pycache__`，并逐一校验一致性；`--check` 只检查不写。**同步后必须 Cmd+Q 完全退出再重新打开 app**，运行中的进程缓存了模块对象。
 
-注意 PyInstaller 会把 `choirvoice.*`、`app`、`melody` 编进可执行文件内的 PYZ 归档，frozen importer 优先加载归档中的字节码，磁盘上覆盖的 `.py` 不会自动生效。`webapp/score.py` 不在 PYZ（磁盘加载），其顶部的 `_use_fresh_voices_from_bundle()` 会在 frozen 环境下显式从磁盘源码重载 `choirvoice.voices`，保证编排层与仓库源码一致。要去掉这层兼容逻辑，需重新执行 PyInstaller 打包以更新归档。
+注意 PyInstaller 会把 `choirvoice.*`、`app`、`melody` 编进可执行文件内的 PYZ 归档，frozen importer 优先加载归档中的字节码，磁盘上覆盖的 `.py` 不会自动生效。`webapp/score.py` 不在 PYZ（磁盘加载），其顶部的 `_use_fresh_voices_from_bundle()` 会在 frozen 环境下显式从磁盘源码重载 `choirvoice.voices`，保证编排层与仓库源码一致。本次已重新执行 PyInstaller 打包更新归档（同时带上歌词识别依赖），兼容逻辑仍保留作为保险。
 
-**Verovio 并发坑**：Verovio 的 C++ 全局状态非线程安全，Flask `threaded=True` 下若有多个 `/api/engrave/<id>` 请求并发进入，会污染整个进程 —— 之后所有 `loadFile`/`loadData` 立即返回 False，界面显示「五线谱排版失败」，且只能完全退出并重新打开 app 才能恢复。实测复现：4 个并发请求后，后续串行请求也全部失败；重启后同一 XML 0.46s 正常出 14 页。因此后端用 `_ENGRAVE_LOCK` 串行化排版全流程（双检缓存 + 临时文件原子替换），前端 `loadEngrave()` 用请求队列 + 按任务缓存保证排版接口不会被并发调用，并在失败面板提供「重试排版」。后端锁需要重新打包才会进入 PYZ；前端队列与重试按钮通过静态文件同步即可对现有 `.app` 生效。
+**Verovio 并发坑**：Verovio 的 C++ 全局状态非线程安全，Flask `threaded=True` 下若有多个 `/api/engrave/<id>` 请求并发进入，会污染整个进程 —— 之后所有 `loadFile`/`loadData` 立即返回 False，界面显示「五线谱排版失败」，且只能完全退出并重新打开 app 才能恢复。实测复现：4 个并发请求后，后续串行请求也全部失败；重启后同一 XML 0.46s 正常出 14 页。因此后端用 `_ENGRAVE_LOCK` 串行化排版全流程（双检缓存 + 临时文件原子替换），前端 `loadEngrave()` 用请求队列 + 按任务缓存保证排版接口不会被并发调用，并在失败面板提供「重试排版」。后端锁与前端队列均已随本次重新打包 / 静态文件同步进入现有 `.app`。
 
 ## 作者
 

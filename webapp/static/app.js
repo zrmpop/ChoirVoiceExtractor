@@ -70,15 +70,42 @@
   $("#newBtn").addEventListener("click", () => location.reload());
 
   // ---- 歌词模式切换 ----
+  async function refreshLyricStatus() {
+    const box = $("#lyricStatus");
+    box.hidden = false;
+    box.className = "lyric-status";
+    box.textContent = "正在检查本地语音模型…";
+    const model = $("#lyricModel").value;
+    try {
+      const r = await fetch("/api/lyrics-status?model=" + encodeURIComponent(model));
+      const s = await r.json();
+      if (!s.available) {
+        box.classList.add("error");
+        box.textContent = "自动识别不可用：" + s.reason;
+        return;
+      }
+      const ready = s.model_ready ? "已缓存，可离线使用" : "首次运行需联网下载一次";
+      if (!s.model_ready) box.classList.add("warn");
+      box.textContent = `本地语音识别就绪 · ${s.model}（${ready}）· ${s.hint}。${s.note}`;
+    } catch (e) {
+      box.classList.add("error");
+      box.textContent = "无法检查语音模型状态：" + e.message;
+    }
+  }
+
   document.querySelectorAll(".tab[data-lyric-mode]").forEach(btn => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab[data-lyric-mode]").forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       state.lyricMode = btn.dataset.lyricMode;
       const ta = $("#lyricsInput");
-      if (state.lyricMode === "auto") {
-        ta.placeholder = "将用本地语音模型自动识别歌词（首次需下载模型，可能较慢）";
+      const isAuto = state.lyricMode === "auto";
+      $("#lyricAsrRow").hidden = !isAuto;
+      $("#lyricStatus").hidden = !isAuto;
+      if (isAuto) {
+        ta.placeholder = "识别结果会显示在这里（可先跑一次，再复制修正后重新粘贴）";
         ta.readOnly = true;
+        refreshLyricStatus();
       } else if (state.lyricMode === "none") {
         ta.placeholder = "已选择不要歌词";
         ta.readOnly = true;
@@ -87,6 +114,9 @@
         ta.readOnly = false;
       }
     });
+  });
+  $("#lyricModel").addEventListener("change", () => {
+    if (state.lyricMode === "auto") refreshLyricStatus();
   });
 
   // ---- 三视图：显示开关 / 布局模式 ----
@@ -142,12 +172,18 @@
     btn.disabled = true;
     $("#progress").hidden = false;
     $("#errorBox").hidden = true;
-    $("#progressText").textContent = "正在分析音频（本地模型，多声部分配，长音频可能需要一两分钟）…";
+    $("#progressText").textContent = state.lyricMode === "auto"
+      ? "正在分析音频并本地识别歌词（首次需下载语音模型，长音频可能需要几分钟）…"
+      : "正在分析音频（本地模型，多声部分配，长音频可能需要一两分钟）…";
 
     const form = new FormData();
     form.append("audio", state.file);
     form.append("lyrics", $("#lyricsInput").value.trim());
     form.append("auto_lyrics", state.lyricMode === "auto" ? "1" : "0");
+    if (state.lyricMode === "auto") {
+      form.append("lyric_model", $("#lyricModel").value);
+      form.append("lyric_lang", $("#lyricLang").value);
+    }
     if ($("#bpmInput").value.trim()) form.append("bpm", $("#bpmInput").value.trim());
     if ($("#keyInput").value) form.append("key", $("#keyInput").value);
     form.append("voices", $("#voicesInput").value);
@@ -176,6 +212,41 @@
     }
   });
 
+  // ---- 歌词自动识别状态提示 ----
+  const LANG_NAME = { zh: "中文", en: "英语", sw: "斯瓦希里语", ja: "日语", ko: "韩语",
+    fr: "法语", es: "西班牙语", de: "德语", it: "意大利语", la: "拉丁语" };
+
+  function showLyricNotice(data) {
+    const box = $("#lyricNotice");
+    const st = data.lyrics_status;
+    if (!st || st.source !== "auto") { box.hidden = true; box.innerHTML = ""; return; }
+    box.hidden = false;
+    if (st.ok) {
+      const lang = LANG_NAME[st.language] || st.language || "自动检测";
+      box.className = "lyric-notice";
+      box.innerHTML = `本地语音识别完成：<b>${esc(lang)}</b>（置信度 ${st.language_probability ?? "-"}）· ` +
+        `${esc(st.model || "")} · ${st.chars || 0} 字 / ${st.segments || 0} 段 · ${st.elapsed || 0}s。` +
+        `每个字按识别时间戳贴到最近的音符时刻，可在「AI 校对」里人工修正。` +
+        `<button type="button" id="copyLyricBtn">复制识别文本</button>`;
+      const btn = $("#copyLyricBtn");
+      if (btn) btn.addEventListener("click", () => {
+        const text = data.lyrics_detected || "";
+        const done = () => { btn.textContent = "已复制"; setTimeout(() => { btn.textContent = "复制识别文本"; }, 1600); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, () => { btn.textContent = "复制失败"; });
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text; document.body.appendChild(ta); ta.select();
+          try { document.execCommand("copy"); done(); } catch (e) { btn.textContent = "复制失败"; }
+          ta.remove();
+        }
+      });
+    } else {
+      box.className = "lyric-notice error";
+      box.innerHTML = `<b>歌词自动识别失败</b>：${esc(st.error || "未知原因")}<br>${esc(st.hint || "")}`;
+    }
+  }
+
   // ---- 渲染结果 ----
   async function renderResult(data) {
     state.result = data;
@@ -184,7 +255,12 @@
     $("#resultMeta").textContent =
       `${data.measures} 小节 · ${data.notes.length} 个音符 · ${data.bpm} BPM${data.bpm_source === "manual" ? "（手填）" : "（自动估）"} · 1=${data.key_name}` +
       ` · ${data.parts.length} 声部（${labels}）` +
-      (data.lyrics_detected ? " · 已自动识别歌词" : "");
+      (data.lyrics_status && data.lyrics_status.source === "auto"
+        ? (data.lyrics_status.ok
+            ? ` · 自动识别 ${data.lyrics_status.chars || 0} 字（${LANG_NAME[data.lyrics_status.language] || data.lyrics_status.language || "自动"}）`
+            : " · 歌词自动识别失败")
+        : "");
+    showLyricNotice(data);
 
     state.notesByIndex = new Map(data.notes.map(n => [n.index, n]));
     state.sysCount = Math.ceil((data.measures || 0) / MEASURES_PER_SYSTEM);
@@ -411,7 +487,10 @@
     state.lyricEls = [];
     const withLyric = data.notes.filter(n => n.lyric);
     if (!withLyric.length) {
-      wrap.innerHTML = '<span class="lyric-empty">（未包含歌词，可在新建时粘贴歌词后重新扒谱）</span>';
+      const st = data.lyrics_status || {};
+      wrap.innerHTML = st.source === "auto" && st.error
+        ? `<span class="lyric-empty">自动识别歌词失败：${esc(st.error)}<br>${esc(st.hint || "")}</span>`
+        : '<span class="lyric-empty">（未包含歌词，可在新建时粘贴歌词，或选「自动识别」由本地语音模型识别后重新扒谱）</span>';
       renderKaraoke(-1, -1);
       return;
     }

@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 
 def _use_fresh_voices_from_bundle() -> None:
@@ -163,6 +163,43 @@ def clean_lyrics(text: str) -> List[str]:
     return [c for c in text if c.strip()]
 
 
+def align_timed_lyrics(
+    moments: Sequence[float],
+    timed: Sequence[Dict[str, Any]],
+    grid: float,
+    tolerance: float = 0.9,
+) -> Dict[int, str]:
+    """把语音识别的逐字时间戳贴到「有音符起始」的时刻上。
+
+    识别出的字只使用一次，就近吸附到最近的空闲音符时刻；超出容差的丢弃。
+    与手动粘贴的循环填充不同，这里绝不凭空重复歌词，识别到几分就显示几分。
+    返回 {量化网格 index: 字}。
+    """
+    from lyrics import timed_chars
+
+    chars = timed_chars(timed)
+    if not chars or not moments:
+        return {}
+    ms = sorted(float(m) for m in moments)
+    used: set = set()
+    out: Dict[int, str] = {}
+    for t, ch in chars:
+        best_j, best_d = None, 1e9
+        # moments 有序，扫描到明显超过 t 就可以停
+        for j, m in enumerate(ms):
+            if j in used:
+                continue
+            d = abs(m - t)
+            if d < best_d:
+                best_j, best_d = j, d
+            if m > t + tolerance:
+                break
+        if best_j is not None and best_d <= tolerance:
+            used.add(best_j)
+            out[int(round(ms[best_j] / grid))] = ch
+    return out
+
+
 def jianpu_digit(pitch: int, tonic: int) -> str:
     relative = (pitch - tonic) % 12
     return _MAJOR_STEPS.get(relative) or _ACCIDENTALS.get(relative, "1")
@@ -189,6 +226,7 @@ def build_score(
     solo_bonus: float = 0.8,
     octave_dedup: bool = False,
     merge_gap: float = 0.0,
+    lyric_timed: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Score:
     """复音音符 → 多声部 → 网格量化 → 分小节编排。"""
     vp = get_preset(preset, voices)
@@ -298,13 +336,16 @@ def build_score(
     for i, e in enumerate(real):
         e.index = i
 
-    # 歌词：按"有音符起始的唯一时刻"顺序分配，各声部同一时刻共享同一个字
+    # 歌词：手动粘贴 → 按唯一音符起始时刻循环填充；自动识别 → 按逐字时间戳就近吸附
     chars = clean_lyrics(lyrics_text)
-    if chars:
+    if lyric_timed:
+        moments_sec = sorted({round(e.onset / grid) * grid for e in real})
+        word_at = align_timed_lyrics(moments_sec, lyric_timed, grid)
+        for e in real:
+            e.lyric = word_at.get(round(e.onset / grid), "")
+    elif chars:
         moments = sorted({round(e.onset / grid) for e in real})
-        word_at = {}
-        for j, moment in enumerate(moments):
-            word_at[moment] = chars[j % len(chars)]
+        word_at = {moment: chars[j % len(chars)] for j, moment in enumerate(moments)}
         for e in real:
             e.lyric = word_at.get(round(e.onset / grid), "")
 

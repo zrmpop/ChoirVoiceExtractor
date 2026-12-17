@@ -37,6 +37,7 @@ FILES = (
     "webapp/score.py",
     "webapp/melody.py",
     "webapp/score_xml.py",
+    "webapp/lyrics.py",
     "webapp/templates/index.html",
     "webapp/static/app.js",
     "webapp/static/style.css",
@@ -76,7 +77,8 @@ def main() -> int:
         if not src.is_file():
             missing.append(f"源码缺失 {src}")
             continue
-        if not filecmp.cmp(src, dst, shallow=False):
+        # 新增源文件（如 lyrics.py）在旧打包版里不存在，此时也要复制过去
+        if not dst.is_file() or not filecmp.cmp(src, dst, shallow=False):
             stale.append(dst)
             if not args.check:
                 shutil.copy2(src, dst)
@@ -91,7 +93,8 @@ def main() -> int:
                     compileall.compile_dir(str(pkg), quiet=1, force=True)
 
     # 复检
-    bad = [str(dst) for src, dst in pairs if src.is_file() and not filecmp.cmp(src, dst, shallow=False)]
+    bad = [str(dst) for src, dst in pairs
+           if src.is_file() and (not dst.is_file() or not filecmp.cmp(src, dst, shallow=False))]
     print(f"检查 {len(pairs)} 个打包版副本")
     print(f"  更新 {len(changed)} 个，同步前不一致 {len(stale)} 个")
     if missing:

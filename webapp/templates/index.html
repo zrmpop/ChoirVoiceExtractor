@@ -39,6 +39,31 @@
           </div>
         </div>
         <textarea id="lyricsInput" class="lyrics-input" rows="3" placeholder="粘贴歌词文本，会自动逐字对齐到音符（可带 [00:12.00] 时间标签）"></textarea>
+        <div class="opt-row grid2 lyric-asr" id="lyricAsrRow" hidden>
+          <label>识别语种 <span class="hint">合唱建议手动指定</span></label>
+          <label>语音模型 <span class="hint">首次需下载</span></label>
+          <select id="lyricLang" class="field">
+            <option value="">自动检测</option>
+            <option value="zh">中文</option>
+            <option value="en">English</option>
+            <option value="sw">斯瓦希里语 Swahili</option>
+            <option value="ja">日本語</option>
+            <option value="ko">한국어</option>
+            <option value="fr">Français</option>
+            <option value="es">Español</option>
+            <option value="de">Deutsch</option>
+            <option value="it">Italiano</option>
+            <option value="la">拉丁语 Latin</option>
+          </select>
+          <select id="lyricModel" class="field">
+            <option value="base">base（推荐，约 145 MB）</option>
+            <option value="tiny">tiny（最快，质量低）</option>
+            <option value="small">small（更准但慢）</option>
+            <option value="medium">medium（很大，很慢）</option>
+            <option value="large-v3">large-v3（极大，极慢）</option>
+          </select>
+        </div>
+        <div class="lyric-status" id="lyricStatus" hidden></div>
         <div class="opt-row grid2">
           <label>速度 BPM <span class="hint">留空自动</span></label>
           <label>主音 <span class="hint">留空自动</span></label>
@@ -96,6 +121,8 @@
         </div>
         <button class="btn-ghost" id="newBtn">+ 新建</button>
       </div>
+
+      <div class="lyric-notice" id="lyricNotice" hidden></div>
 
       <div class="player">
         <audio id="audio" controls></audio>

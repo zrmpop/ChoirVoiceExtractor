@@ -18,7 +18,7 @@ datas += [
 ]
 
 # 后端模块（webapp 下的 .py）
-for name in ["app", "melody", "score", "score_xml"]:
+for name in ["app", "melody", "score", "score_xml", "lyrics"]:
     datas.append((str(HERE / "webapp" / (name + ".py")), "webapp"))
 
 # choirvoice 包源码
@@ -47,6 +47,20 @@ except ImportError:
 # 随 app 打包的静态 ffmpeg，保证换机器也能转码 mp3/mp4
 datas += collect_data_files("imageio_ffmpeg", includes=["binaries/*"])
 hiddenimports += ["imageio_ffmpeg"]
+
+# 本地歌词自动识别（faster-whisper）：模型不打包，首次使用时下载到 ~/.cache/huggingface
+try:
+    import faster_whisper as _fw  # noqa: F401
+    from PyInstaller.utils.hooks import collect_dynamic_libs
+    hiddenimports += collect_submodules("faster_whisper")
+    hiddenimports += ["ctranslate2", "av", "onnxruntime", "tokenizers", "huggingface_hub", "hf_xet"]
+    for _pkg in ("ctranslate2", "av", "onnxruntime"):
+        try:
+            binaries += collect_dynamic_libs(_pkg)
+        except Exception:
+            pass
+except ImportError:
+    pass
 
 a = Analysis(
     [str(HERE / "desktop.py")],

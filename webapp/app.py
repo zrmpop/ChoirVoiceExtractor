@@ -96,26 +96,12 @@ def to_wav(src: Path, dst: Path) -> Path:
     raise RuntimeError("无法转换音频：未找到可用的 ffmpeg，且输入不是 wav。")
 
 
-def transcribe_whisper(wav: Path) -> str:
-    """可选：用本机 faster-whisper / whisper 识别歌词文本。失败返回空串。"""
-    try:
-        from faster_whisper import WhisperModel
+@app.route("/api/lyrics-status")
+def api_lyrics_status():
+    """前端选「自动识别」时先自检：依赖、模型缓存、预计耗时。"""
+    from lyrics import status
 
-        model = WhisperModel("small", device="cpu", compute_type="int8")
-        segments, _ = model.transcribe(
-            str(wav), language="zh", vad_filter=True, beam_size=5
-        )
-        return "".join(seg.text.strip() for seg in segments)
-    except Exception:
-        pass
-    try:
-        import whisper
-
-        model = whisper.load_model("small")
-        result = model.transcribe(str(wav), language="zh")
-        return result.get("text", "").strip()
-    except Exception:
-        return ""
+    return jsonify(status(request.args.get("model", "").strip() or "base"))
 
 
 @app.route("/")
@@ -143,6 +129,8 @@ def api_transcribe():
 
         lyrics_text = request.form.get("lyrics", "").strip()
         auto_lyrics = request.form.get("auto_lyrics", "0") == "1"
+        lyric_model = request.form.get("lyric_model", "base").strip() or "base"
+        lyric_lang = request.form.get("lyric_lang", "").strip()
         bpm_param = request.form.get("bpm", "").strip()
         key_param = request.form.get("key", "").strip()
 
@@ -171,8 +159,19 @@ def api_transcribe():
             voices = 3
         preset = request.form.get("preset", "auto").strip() or "auto"
 
+        lyric_status: Dict[str, Any] = {"ok": True, "source": "none"}
+        lyric_words = None
         if auto_lyrics and not lyrics_text:
-            lyrics_text = transcribe_whisper(wav)
+            from lyrics import recognize
+
+            lyric_status = recognize(wav, model=lyric_model, language=lyric_lang)
+            lyric_status["source"] = "auto"
+            if lyric_status.get("ok"):
+                lyrics_text = lyric_status.get("text", "")
+                lyric_words = lyric_status.get("words", [])
+            else:
+                # 不静默失败：把可读原因写进结果，前端在歌词面板明确展示
+                lyric_status["hint"] = "可改用「粘贴歌词」（支持 [00:12.00] 时间标签），或在设置里指定正确的语种后重试"
 
         score = build_score(
             raw_notes,
@@ -181,6 +180,7 @@ def api_transcribe():
             voices=voices,
             preset=preset,
             lyrics_text=lyrics_text,
+            lyric_timed=lyric_words,
         )
         xml_path = job_dir / "score.musicxml"
         export_musicxml(score, str(xml_path), title=Path(audio_file.filename).stem)
@@ -202,6 +202,8 @@ def api_transcribe():
                 "bpm": bpm,
                 "key": tonic,
                 "lyrics_detected": lyrics_text if auto_lyrics else "",
+                "lyrics_status": lyric_status,
+                "lyrics_words": lyric_words or [],
                 "created_at": datetime.now().isoformat(timespec="seconds"),
                 "bpm_source": bpm_source,
                 # 参数快照：历史记录里能看出当时用什么设置跑出来的，便于复现/对比
@@ -213,6 +215,8 @@ def api_transcribe():
                     "bpm_input": bpm_param or "",
                     "key_input": key_param or "",
                     "lyric_mode": "auto" if auto_lyrics else ("paste" if lyrics_text else "none"),
+                    "lyric_model": lyric_model if auto_lyrics else "",
+                    "lyric_lang": lyric_lang if auto_lyrics else "",
                 },
                 **score.as_dict(),
             }

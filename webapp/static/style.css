@@ -144,7 +144,9 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .karaoke .k-char { flex: none; font-size: 24px; font-weight: 600; color: #9ca3af; padding: 2px 4px; border-radius: 6px; transition: all .12s; cursor: pointer; }
 .karaoke .k-char.active { color: #fbbf24; transform: scale(1.25); text-shadow: 0 0 12px rgba(251,191,36,.5); }
 .karaoke .karaoke-empty, .karaoke .k-empty { color: #6b7280; font-size: 13px; }
-.downloads { display: flex; gap: 10px; margin-top: 16px; }
+.downloads { display: flex; gap: 10px; margin-top: 16px; align-items: center; flex-wrap: wrap; }
+.print-scope { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+.print-scope .solo { padding: 6px 11px; }
 
 /* ---- 最近扒谱（历史记录抽屉） ---- */
 .hist-btn { margin-left: auto; align-self: center; white-space: nowrap; }

@@ -665,13 +665,27 @@
   }
 
   // ---- A4 分页打印 ----
+  const PRINT_SCOPE_LABEL = { all: "五线谱 + 简谱", staff: "仅五线谱", jianpu: "仅简谱" };
+
+  function currentPrintScope() {
+    const on = document.querySelector("#printScope .solo.active");
+    return PRINT_SCOPE_LABEL[on?.dataset.scope] ? on.dataset.scope : "all";
+  }
+
+  document.querySelectorAll("#printScope .solo").forEach(b => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#printScope .solo").forEach(x => x.classList.toggle("active", x === b));
+    });
+  });
+
   $("#printBtn").addEventListener("click", async () => {
     if (!state.result) return;
     const btn = $("#printBtn");
+    const scope = currentPrintScope();
     btn.textContent = "正在生成 A4 分页…";
     btn.disabled = true;
     try {
-      const html = await buildPrintHtml(state.result);
+      const html = await buildPrintHtml(state.result, scope);
       const resp = await fetch(`/api/save-print/${state.result.job_id}`, {
         method: "POST",
         headers: { "Content-Type": "text/html; charset=utf-8" },
@@ -679,7 +693,7 @@
       });
       const d = await resp.json();
       if (!d.ok) throw new Error(d.error || "生成打印页失败");
-      window.location.href = d.url;
+      window.location.href = `${d.url}?scope=${encodeURIComponent(scope)}`;
     } catch (e) {
       $("#errorBox").textContent = "打印页生成失败：" + e.message;
       $("#errorBox").hidden = false;
@@ -696,7 +710,8 @@
     } catch (_) { return null; }
   }
 
-  async function buildPrintHtml(data) {
+  async function buildPrintHtml(data, scope = "all") {
+    if (!PRINT_SCOPE_LABEL[scope]) scope = "all";
     const title = esc(data.title || "扒谱结果");
     const css = `
       @page { size: A4 portrait; margin: 12mm 10mm; }
@@ -735,6 +750,13 @@
       .print-toolbar button { border:1px solid #ccc; background:#f7f7f8; border-radius:6px;
                               padding:4px 10px; font-size:10pt; cursor:pointer; }
       .print-toolbar .hint { margin-left:auto; color:#888; font-size:9pt; }
+      .print-toolbar .scope-btn { border:1px solid #ccc; background:#f7f7f8; border-radius:6px;
+                                  padding:4px 10px; font-size:10pt; cursor:pointer; }
+      .print-toolbar .scope-btn.on { background:#2563eb; color:#fff; border-color:#2563eb; font-weight:600; }
+      .print-toolbar .scope-label { color:#666; font-size:9pt; }
+      body[data-scope="staff"] .a4-page[data-kind="jianpu"],
+      body[data-scope="jianpu"] .a4-page[data-kind="staff"] { display:none !important; }
+      .a4-page.last-visible { page-break-after:auto; }
       @media print { .print-toolbar { display:none !important; } }
       @media print { body{background:#fff;} .a4-page{box-shadow:none; margin:0; width:auto; min-height:auto; padding:0;} }
     `;
@@ -745,35 +767,72 @@
     let jianpuPages = "";
     const PER_PAGE = 4;
     for (let i = 0; i < systems.length; i += PER_PAGE) {
-      jianpuPages += `<div class="a4-page"><div class="page-title">简谱 · 分声部总谱（1=${esc(data.key_name)}　♩=${Math.round(data.bpm)}）</div>`;
+      jianpuPages += `<div class="a4-page" data-kind="jianpu"><div class="page-title">简谱 · 分声部总谱（1=${esc(data.key_name)}　♩=${Math.round(data.bpm)}）</div>`;
       systems.slice(i, i + PER_PAGE).forEach(s => { jianpuPages += s.outerHTML; });
       jianpuPages += `<div class="page-credit">歌谱工坊 · zrmpop · github.com/zrmpop</div>` +
         `<div class="page-no">${Math.floor(i / PER_PAGE) + 1}</div></div>`;
     }
-    if (!jianpuPages) jianpuPages = '<div class="a4-page"><div class="page-title">简谱</div><p>（无内容）</p></div>';
+    if (!jianpuPages) jianpuPages = '<div class="a4-page" data-kind="jianpu"><div class="page-title">简谱</div><p>（无内容）</p></div>';
 
     // 五线谱：直接用 Verovio 排好的 A4 分页 SVG（原生按 system 边界分页，不会切断谱行）
     const eng = state.engrave || await loadEngrave(data);
     let staffPages = "";
     if (eng?.pages?.length) {
       eng.pages.forEach((svg, i) => {
-        staffPages += `<div class="a4-page"><div class="page-title">五线谱 · ${title}</div>` +
+        staffPages += `<div class="a4-page" data-kind="staff"><div class="page-title">五线谱 · ${title}</div>` +
           `<div class="staff-page-svg">${svg}</div>` +
           `<div class="page-credit">歌谱工坊 · zrmpop · github.com/zrmpop</div>` +
           `<div class="page-no">${i + 1} / ${eng.pages.length}</div></div>`;
       });
     } else {
-      staffPages = `<div class="a4-page"><div class="page-title">五线谱</div><p>（五线谱排版未完成）</p></div>`;
+      staffPages = `<div class="a4-page" data-kind="staff"><div class="page-title">五线谱</div><p>（五线谱排版未完成）</p></div>`;
     }
 
     const backUrl = `/?job=${encodeURIComponent(data.job_id || "")}`;
-    return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · A4 打印</title><style>${css}</style></head>
-<body><div class="print-toolbar"><a href="${backUrl}">← 返回主页面</a>
-<button type="button" onclick="window.print()">打印 / 存储为 PDF（Cmd+P）</button>
-<span class="hint">此工具条不会被打印</span></div>
+    const script = `
+(function(){
+  var labels = {all:"五线谱 + 简谱", staff:"仅五线谱", jianpu:"仅简谱"};
+  var baseTitle = ${JSON.stringify(data.title || "扒谱结果")};
+  var pages = [].slice.call(document.querySelectorAll(".a4-page"));
+  function apply(scope, push){
+    if(!labels[scope]) scope = "all";
+    document.body.dataset.scope = scope;
+    [].forEach.call(document.querySelectorAll(".scope-btn"), function(b){
+      if(b.dataset.scope === scope) b.classList.add("on"); else b.classList.remove("on");
+    });
+    var visible = pages.filter(function(p){ return scope === "all" || p.dataset.kind === scope; });
+    pages.forEach(function(p){ p.classList.remove("last-visible"); });
+    if(visible.length) visible[visible.length - 1].classList.add("last-visible");
+    var note = document.getElementById("scopeNote");
+    if(note) note.textContent = scope === "all"
+      ? "↑ 五线谱 ↓ 简谱（两种谱式均按 A4 分页）"
+      : "当前仅输出 " + labels[scope] + "（按 A4 分页）";
+    var hint = document.getElementById("scopeHint");
+    if(hint) hint.textContent = "当前输出：" + labels[scope] + " · " + visible.length + " 页 A4 · Cmd+P 存储为 PDF";
+    var pb = document.getElementById("printDo");
+    if(pb) pb.textContent = "打印 / 存储为 PDF（" + labels[scope] + "）";
+    document.title = baseTitle + " · A4 打印（" + labels[scope] + "）";
+    if(push){ try { var u = new URL(location.href); u.searchParams.set("scope", scope); history.replaceState(null, "", u); } catch(e){} }
+  }
+  [].forEach.call(document.querySelectorAll(".scope-btn"), function(b){
+    b.addEventListener("click", function(){ apply(b.dataset.scope, true); });
+  });
+  var q = null;
+  try { q = new URL(location.href).searchParams.get("scope"); } catch(e){}
+  apply(q || document.body.dataset.scope || "all", false);
+})();
+`;
+    return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · A4 打印（${PRINT_SCOPE_LABEL[scope]}）</title><style>${css}</style></head>
+<body data-scope="${scope}"><div class="print-toolbar"><a href="${backUrl}">← 返回主页面</a>
+<span class="scope-label">打印内容</span>
+<button class="scope-btn" type="button" data-scope="all">全部</button>
+<button class="scope-btn" type="button" data-scope="staff">仅五线谱</button>
+<button class="scope-btn" type="button" data-scope="jianpu">仅简谱</button>
+<button id="printDo" type="button" onclick="window.print()" title="此工具条不会被打印进 PDF">打印 / 存储为 PDF（Cmd+P）</button>
+<span class="hint" id="scopeHint"></span></div>
 <div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · by zrmpop (github.com/zrmpop) · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
-<div style="text-align:center;font-size:10pt;margin-bottom:4mm">↑ 五线谱 ↓ 简谱（两种谱式均按 A4 分页）</div>
-${staffPages}${jianpuPages}</body></html>`;
+<div id="scopeNote" style="text-align:center;font-size:10pt;margin-bottom:4mm">↑ 五线谱 ↓ 简谱（两种谱式均按 A4 分页）</div>
+${staffPages}${jianpuPages}<script>${script}</script></body></html>`;
   }
 
   // ---- 最近扒谱（历史记录） ----

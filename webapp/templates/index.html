@@ -153,6 +153,12 @@
         <a class="btn-ghost" id="dlXml" download>下载五线谱 MusicXML</a>
         <button class="btn-ghost" id="dlCsv">下载音符 CSV</button>
         <button class="btn-ghost" id="printBtn">A4 打印 / 分页预览</button>
+        <div class="print-scope" id="printScope" role="group" aria-label="打印内容">
+          <span class="solo-label">打印内容</span>
+          <button class="solo active" data-scope="all" type="button">五线谱 + 简谱</button>
+          <button class="solo" data-scope="staff" type="button">仅五线谱</button>
+          <button class="solo" data-scope="jianpu" type="button">仅简谱</button>
+        </div>
       </div>
     </section>
   </main>

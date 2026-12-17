@@ -12,3 +12,4 @@ flask-cors>=6.0.0
 pywebview>=5.0
 pyinstaller>=6.0
 imageio-ffmpeg>=0.5
+verovio>=6.0

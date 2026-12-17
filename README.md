@@ -2,7 +2,7 @@
 
 ![App 图标](assets/icon_master.png)
 
-> macOS 本地扒谱与动态曲谱工具：拖入音频即生成五线谱 / 简谱与歌词，播放时谱面与歌词同步高亮。基于 Basic Pitch + OSMD，全程离线，可打包为独立 `.app`。
+> macOS 本地扒谱与动态曲谱工具：拖入音频即生成五线谱 / 简谱与歌词，播放时谱面与歌词同步高亮。基于 Basic Pitch + Verovio，全程离线，可打包为独立 `.app`。
 
 **Repository**: https://github.com/zrmpop/ChoirVoiceExtractor.git
 **Author**: [zrmpop](https://github.com/zrmpop)
@@ -15,12 +15,12 @@
 - **本地 AI 扒谱**：Basic Pitch（CoreML 本地推理）提取复音音符，再用 beam search 分配到 **2 / 3 / 4 声部**
 - **声部编排**：SAB、SATB、SSA、TTBB、SA、TB 预设或自动匹配；按 BPM 网格量化、严格 4/4 分小节，自动推断调号与 BPM
 - **歌词**：粘贴歌词自动逐字对齐到各声部（推荐）/ 本地语音识别 / 不要歌词，三选一
-- **五线谱**：OSMD 渲染**多声部合唱总谱**（Bass 低音谱号、各声部独立谱表、方括号连谱、调号、小节号、每行歌词）
+- **五线谱**：Verovio 排版**多声部合唱总谱**（Bass 低音谱号、各声部独立谱表、方括号连谱、调号、小节号、每行歌词），原生 A4 分页
 - **简谱**：分声部总谱，每 system 4 小节，含数字、升降号、八度点、节奏下划线、小节线与歌词
 - **谱流式三视图同屏**：五线谱 / 简谱 / 歌词同时浏览，可勾选显示、切换「上下同屏 / 左右分栏 / 歌词聚焦」布局，或一键「只看五线谱 / 只看简谱 / 只看歌词」（单面板自动占满全宽全高）；底部大字歌词条逐字卡拉 OK
 - **最近扒谱（历史记录）**：每次结果自动存档，右上角「历史记录」抽屉可秒开旧结果，无需重跑模型；列表显示创建时间、调号 / 小节 / 音符数、当时的参数快照、是否有 A4 打印页与存档体积，可直接打开打印页或删除（两段式确认）
 - **动态跟谱播放**：播放原音频时，三视图按同一时间轴同步高亮、同步滚动到同一段（每 4 小节一段）；手动滚动任一视图其它两个联动；点谱面音符或歌词字可跳转播放位置
-- **A4 分页打印**：五线谱按 OSMD system 边界分页、简谱按 system 分组分页，`@page A4` + 页码，Cmd+P 可存储为 PDF
+- **A4 分页打印**：五线谱由 Verovio 按 system 边界原生分页（每页 4 行）、简谱按 system 分组分页，`@page A4` + 页码，Cmd+P 可存储为 PDF
 - **导出**：多声部 MusicXML（MuseScore 可继续修谱）、音符 CSV、A4 打印页
 
 ## 快速开始
@@ -53,11 +53,11 @@ cp -R "dist/歌谱工坊.app" "."
 | 音符提取 | Spotify Basic Pitch（CoreML 本地推理） |
 | 声部分配 | beam search（音域 / 音高连续性 / 声部顺序 / 重叠惩罚） |
 | 编排层 | `webapp/score.py`：网格量化、分小节、调号/谱号、简谱与歌词 |
-| 五线谱渲染 | OpenSheetMusicDisplay (OSMD)，多 part + part-group，脚本随 app 本地打包（无需联网） |
+| 五线谱排版 | Verovio，多 part MusicXML → A4 分页 SVG，原生扩展与 SMuFL 字体随 app 打包（无需联网） |
 | 简谱渲染 | 自绘分声部 system（4 小节/组） |
-| 三视图同步 | 按「4 小节一段」建立统一段号；OSMD MusicSystems → GraphicalNote `(小节, 音高)` → SVG id 映射；滚动联动 + 音符/歌词点击跳转 |
+| 三视图同步 | 按「4 小节一段」建立统一段号；Verovio SVG 的 `n<index>` 音符 id 与 timemap 直接对应全局 index，无需图形对象映射；滚动联动 + 音符/歌词点击跳转 |
 | 历史存档 | `jobs/<id>/result.json` + `/api/history`（GET 列表 / DELETE 删除）；含 `created_at` 与参数快照，老存档用文件时间兜底 |
-| A4 打印 | `@page size A4` + OSMD system 边界切片 + `<use>` 复用 SVG |
+| A4 打印 | `@page size A4` + Verovio 原生分页 SVG（每页独立）+ 简谱分组分页 |
 | 歌词 | 逐字对齐到各声部 / faster-whisper 本地识别 |
 | 音频转码 | ffmpeg（imageio-ffmpeg 静态二进制，随 app 打包） |
 | 后端 | Flask + pywebview 原生窗口 |
@@ -81,7 +81,7 @@ cp -R "dist/歌谱工坊.app" "."
 - 声部分配是依据音域与音高连续性的算法推断，不是训练好的合唱转录模型；声部交叉、同音区仍可能归错
 - 识别密度受音频质量与阈值影响，可在「识别灵敏度」里调整（默认起音 0.3 / 延音 0.2）
 - 节奏边界、歌词对齐建议在 MuseScore 里人工校对
-- 简谱为本工具自绘，五线谱由 OSMD 渲染；A4 打印页由前端生成后 Cmd+P 存为 PDF
+- 简谱为本工具自绘，五线谱由 Verovio 排版；A4 打印页由前端生成后 Cmd+P 存为 PDF
 
 ## 作者
 

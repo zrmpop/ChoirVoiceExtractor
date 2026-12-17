@@ -93,6 +93,10 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .pane-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; scroll-behavior: smooth; }
 #staffScroll { position: relative; }
 #osmdContainer { min-height: 180px; position: relative; }
+/* Verovio 排版的 A4 分页谱面：SVG 自适应面板宽度，无需重绘 */
+.staff-page { margin: 0 0 14px; background: #fff; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.staff-page > svg { width: 100%; height: auto; display: block; }
+.staff-page .note { cursor: pointer; }
 .staff-cursor { position: absolute; left: 0; right: 0; background: rgba(37, 99, 235, .08); border-left: 3px solid var(--brand); pointer-events: none; z-index: 2; }
 
 .jianpu-key { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
@@ -116,7 +120,12 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .jp-under { height: 8px; display: flex; align-items: flex-start; justify-content: center; }
 .jp-under .bar { width: 16px; border-top: 2px solid var(--ink); margin-top: 2px; }
 .jp-lyric { height: 18px; font-size: 12px; line-height: 18px; font-family: -apple-system, "PingFang SC", sans-serif; color: var(--ink); white-space: nowrap; }
-/* 五线谱同步高亮 */
+/* 五线谱同步高亮：Verovio 的音符是 <g class="note"> + <use> 字形引用 */
+.vrv-note-active use, .vrv-note-active .notehead,
+.vrv-note-active path, .vrv-note-active rect, .vrv-note-active ellipse, .vrv-note-active circle {
+  fill: var(--brand) !important; stroke: var(--brand) !important;
+}
+.vrv-note-active { filter: drop-shadow(0 0 2px rgba(37, 99, 235, .6)); }
 .osmd-note-active path, .osmd-note-active rect, .osmd-note-active ellipse, .osmd-note-active circle {
   fill: var(--brand) !important; stroke: var(--brand) !important;
 }

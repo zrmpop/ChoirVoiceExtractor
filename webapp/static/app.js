@@ -7,9 +7,9 @@
     file: null,
     lyricMode: "paste",
     result: null,
-    osmd: null,
-    staffNoteIds: new Map(), // 全局 index → OSMD 生成的 SVG 音符 id
-    svgIdToIndex: new Map(), // 五线谱点击定位：SVG id → 全局 index
+    engrave: null,     // Verovio A4 分页 SVG + 音符级 timemap
+    vrvActive: new Set(), // 当前 timemap 判定为发声中的音符 index
+    tmIds: new Set(),     // Verovio timemap 中出现的音符 id（= 全局 index）
     jpEls: new Map(),  // 简谱音符元素：index → el
     lyricEls: [],      // 歌词视图里的字
     karaokeEls: [],    // 大字歌词条里的字
@@ -184,6 +184,9 @@
     state.sysIndex = -1;
     state.karaokeSys = -1;
     state.activeIndices = new Set();
+    state.vrvActive = new Set();
+    state.tmIds = new Set();
+    state.engrave = null;
 
     const audio = $("#audio");
     audio.src = data.audio_url;
@@ -208,121 +211,45 @@
     refreshBadge();
   }
 
-  // OSMD 不会把 MusicXML 的 note id 写进 SVG（它生成 vf-autoXXXX），
-  // 因此按 (声部, 小节, 顺序) 把 GraphicalNote 的 svgId 映射回全局 index。
-  function buildStaffNoteMap(data) {
-    const d = data || state.result;
-    const systems = state.osmd?.graphic?.MusicPages?.[0]?.MusicSystems || [];
-    if (!d || !systems.length) return;
-    state.staffNoteIds = new Map();
-    state.svgIdToIndex = new Map();
-    // 用 (小节号, 音高) 匹配：OSMD 的 halfTone 比 MIDI 低 12，且渲染顺序按 staff 而非时间
-    const gnotes = [];
-    systems.forEach(sys => {
-      (sys.GraphicalMeasures || []).forEach(staffMeasures => {
-        staffMeasures.forEach(gm => {
-          for (const se of gm.staffEntries || []) {
-            for (const gve of se.graphicalVoiceEntries || []) {
-              for (const gn of gve.notes || []) {
-                const s = gn.sourceNote;
-                const rest = s?.isRestFlag || (typeof s?.isRest === "function" && s.isRest());
-                const svgId = typeof gn.getSVGId === "function" ? gn.getSVGId() : gn.svgId;
-                const meas = s?.SourceMeasure?.MeasureNumber;
-                const pitch = typeof s?.halfTone === "number" ? s.halfTone + 12 : null;
-                if (!rest && svgId && meas && pitch != null) gnotes.push({ meas, pitch, svgId });
-              }
-            }
-          }
-        });
-      });
-    });
-    const buckets = new Map();
-    d.notes.forEach(n => {
-      const k = n.measure + ":" + n.pitch;
-      if (!buckets.has(k)) buckets.set(k, []);
-      buckets.get(k).push(n.index);
-    });
-    gnotes.forEach(g => {
-      const q = buckets.get(g.meas + ":" + g.pitch);
-      if (!q || !q.length) return;
-      const idx = q.shift();
-      state.staffNoteIds.set(idx, g.svgId);
-      state.svgIdToIndex.set("vf-" + g.svgId, idx);
-    });
-  }
-
+  let resizeObserver = null;
+  // Verovio 排版的 A4 分页 SVG：note id 就是 MusicXML 里的 n<index>，
+  // 与 result.json 的全局 index 天然一致，不再需要 OSMD 的图形对象映射。
   async function renderStaff(data) {
     const container = $("#osmdContainer");
     container.innerHTML = "";
     try {
-      const osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay(container, {
-        autoResize: true,
-        backend: "svg",
-        drawTitle: true,
-        followCursor: false,
-      });
-      state.osmd = osmd;
-      await osmd.load(data.musicxml_url);
-      osmd.render();
-      buildStaffNoteMap(data);
+      const resp = await fetch(`/api/engrave/${data.job_id}`);
+      const eng = await resp.json();
+      if (!eng.ok) throw new Error(eng.error || "排版失败");
+      state.engrave = eng;
+      state.tmIds = buildTimemapIndex();
+      container.innerHTML = eng.pages.map((svg, i) =>
+        `<div class="staff-page" data-page="${i + 1}">${svg}</div>`).join("");
+      await nextPaint();
       computeStaffSystems();
-      state.staffWidth = container.clientWidth;
-      observeStaffResize();
-      observeStaffRedraw();
       ensureStaffCursor();
+      observeStaffResize();
     } catch (e) {
-      container.innerHTML = '<div class="lyric-empty">五线谱渲染失败：' + e.message + '</div>';
-      state.staffNoteIds = new Map();
+      container.innerHTML = '<div class="lyric-empty">五线谱排版失败：' + e.message + '</div>';
+      state.engrave = null;
       state.staffSystems = [];
     }
   }
 
-  // OSMD 在字体加载/尺寸变化时会自行重绘 SVG，重绘后 id 与坐标都会变，需要重新映射
-  function observeStaffRedraw() {
-    if (state.redrawObserver || typeof MutationObserver === "undefined") return;
-    const container = $("#osmdContainer");
-    let timer = null;
-    state.redrawObserver = new MutationObserver(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (container.querySelector("svg")) {
-          buildStaffNoteMap();
-          computeStaffSystems();
-          applyHighlights();
-          markCurrentSystem(Math.max(0, state.sysIndex));
-        }
-      }, 180);
-    });
-    state.redrawObserver.observe(container, { childList: true });
-  }
-
-  // 布局/窗口变化后重绘五线谱，并恢复高亮与联动位置
+  // Verovio 的 SVG 是静态的（一次排版、按需缓存），布局变化只靠 CSS 缩放，无需重绘或重新映射
+  function observeStaffRedraw() {}
   function rerenderStaff() {
-    if (!state.osmd || !state.result) return;
-    const container = $("#osmdContainer");
-    if (!container.clientWidth) return;
-    try {
-      state.osmd.render();
-      buildStaffNoteMap();
-      computeStaffSystems();
-      state.staffWidth = container.clientWidth;
-      applyHighlights();
-      markCurrentSystem(Math.max(0, state.sysIndex));
-      syncPanes(Math.max(0, state.sysIndex), true);
-    } catch (e) { /* 保持旧谱面 */ }
+    if (!state.engrave) return;
+    computeStaffSystems();
+    applyHighlights();
   }
-
-  let resizeObserver = null;
   function observeStaffResize() {
     if (resizeObserver || typeof ResizeObserver === "undefined") return;
     const container = $("#osmdContainer");
     let timer = null;
     resizeObserver = new ResizeObserver(() => {
-      const w = container.clientWidth;
-      if (w && w !== state.staffWidth) {
-        clearTimeout(timer);
-        timer = setTimeout(() => rerenderStaff(), 180);
-      }
+      clearTimeout(timer);
+      timer = setTimeout(rerenderStaff, 200);
     });
     resizeObserver.observe(container);
   }
@@ -344,43 +271,37 @@
     return cursor;
   }
 
-  // OSMD 的 MusicSystems 边界 → 按「4 小节一段」聚合后的像素范围，
-  // 与简谱/歌词的段号一一对应，三个视图才能同步滚动到同一处。
+  // Verovio 的 A4 谱行（g.system）→ 按「4 小节一段」聚合的像素范围，
+  // 与简谱/歌词段号一一对应。音符 id 即全局 index，可直接查 DOM 定位谱行。
   function computeStaffSystems() {
     state.staffSystems = [];
-    const svg = $("#osmdContainer svg");
-    const systems = state.osmd?.graphic?.MusicPages?.[0]?.MusicSystems || [];
-    if (!svg || !systems.length) return;
-    const nums = (svg.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
-    const totalH = nums.length === 4 ? nums[3] : (svg.height?.baseVal?.value || 1000);
-    const last = systems[systems.length - 1].PositionAndShape;
-    const totalUnits = last.AbsolutePosition.y + last.Size.height + 6;
-    const scale = totalH / totalUnits;
-    const rect = svg.getBoundingClientRect();
-    const pxPerUnit = rect.height / totalH;
-    const topOffset = rect.top - $("#osmdContainer").getBoundingClientRect().top;
+    const container = $("#osmdContainer");
+    if (!state.engrave || !state.result || !container.querySelector("svg")) return;
+    const cRect = container.getBoundingClientRect();
+    const systems = [...container.querySelectorAll("g.system")];
+    if (!systems.length) return;
+    const boxes = systems.map(g => {
+      const r = g.getBoundingClientRect();
+      return { y: r.top - cRect.top, h: Math.max(20, r.height), el: g };
+    }).sort((a, b) => a.y - b.y);
     const segs = [];
-    systems.forEach((s, i) => {
-      const y0 = Math.max(0, (s.PositionAndShape.AbsolutePosition.y - 2) * scale);
-      const y1 = i + 1 < systems.length
-        ? Math.max(0, (systems[i + 1].PositionAndShape.AbsolutePosition.y - 2) * scale)
-        : totalH;
-      const y = topOffset + y0 * pxPerUnit;
-      const h = Math.max(20, (y1 - y0) * pxPerUnit);
-      const first = s.GraphicalMeasures?.[0]?.[0]?.measureNumber;
-      const seg = first ? Math.floor((first - 1) / MEASURES_PER_SYSTEM)
-                        : Math.floor(i * state.sysCount / systems.length);
-      if (!segs[seg]) segs[seg] = { y, end: y + h };
-      else segs[seg].end = Math.max(segs[seg].end, y + h);
-    });
-    const out = [];
-    let lastEnd = 0;
-    for (let i = 0; i < Math.max(state.sysCount, segs.length); i++) {
-      const s = segs[i] || { y: lastEnd, end: lastEnd + 20 };
-      out.push({ y: s.y, h: Math.max(20, s.end - s.y) });
-      lastEnd = s.end;
+    for (let sys = 0; sys < state.sysCount; sys++) {
+      const m0 = sys * MEASURES_PER_SYSTEM + 1;
+      const first = state.result.notes.find(n =>
+        n.measure >= m0 && n.measure < m0 + MEASURES_PER_SYSTEM && !n.is_rest);
+      let box = null;
+      if (first != null) {
+        const g = document.getElementById("n" + first.index)?.closest("g.system");
+        if (g) box = boxes.find(b => b.el === g) || null;
+      }
+      if (box) segs[sys] = { y: box.y, end: box.y + box.h };
+      else {
+        const prev = segs[sys - 1];
+        const y = prev ? prev.end : 0;
+        segs[sys] = { y, end: y + 20 };
+      }
     }
-    state.staffSystems = out;
+    state.staffSystems = segs.map(s => ({ y: s.y, h: Math.max(20, s.end - s.y) }));
   }
 
   // ---- 分声部简谱：按 system（每 4 小节 × 各声部）编排，贴近合唱总谱 ----
@@ -555,6 +476,8 @@
       state.activeIndices = indices;
       applyHighlights(active);
     }
+    // 五线谱高亮每帧按 timemap 更新（即使音符集合没变，也可能跨越 on/off 边界）
+    updateStaffHighlight(t || 0);
     // 当前段：优先用发声音符的小节，休止/间隙时按时间推算
     const measure = active.length ? active[0].measure : measureAtTime(t || 0, state.result);
     let sys = Math.floor(((measure || 1) - 1) / MEASURES_PER_SYSTEM);
@@ -570,21 +493,52 @@
     }
   }
 
+  // Verovio timemap 的 tstamp 是「记谱时间轴」（按时值累加），与原音频时间可能有漂移；
+  // 但 timemap 里的 n<id> 与 MusicXML/SVG 的 id、result 的全局 index 是同一套。
+  // 因此：发声判定用 result 的 onset/offset（真实音频时间），
+  // timemap 用来确认谱面确实存在的音符 id 与页码，保证高亮只落在真实谱面元素上。
+  function buildTimemapIndex() {
+    const tm = state.engrave?.timemap;
+    const ids = new Set();
+    (tm || []).forEach(e => {
+      (e.on || []).forEach(i => ids.add(i));
+      (e.off || []).forEach(i => ids.add(i));
+    });
+    return ids;
+  }
+
+  function timemapOnAt(t) {
+    const tm = state.engrave?.timemap;
+    if (!tm || !tm.length) return null;
+    const on = new Set();
+    for (const e of tm) {
+      if (e.t > t + 0.02) break;
+      (e.off || []).forEach(i => on.delete(i));
+      (e.on || []).forEach(i => on.add(i));
+    }
+    return on;
+  }
+
+  function updateStaffHighlight(t) {
+    const on = new Set();
+    state.activeIndices.forEach(i => { if (!state.tmIds.size || state.tmIds.has(i)) on.add(i); });
+    const prev = state.vrvActive;
+    prev.forEach(i => {
+      if (!on.has(i)) document.getElementById("n" + i)?.classList.remove("vrv-note-active");
+    });
+    on.forEach(i => {
+      if (!prev.has(i)) document.getElementById("n" + i)?.classList.add("vrv-note-active");
+    });
+    state.vrvActive = on;
+  }
+
   function applyHighlights(active) {
     const indices = state.activeIndices;
     const onsets = new Set((active || [...indices].map(i => state.notesByIndex.get(i)).filter(Boolean))
       .map(n => n.onset));
     state.jpEls.forEach((el, i) => el.classList.toggle("active", indices.has(i)));
     state.lyricEls.forEach(el => el.classList.toggle("active", onsets.has(Number(el.dataset.onset))));
-    // 每次实时按 id 取 SVG 元素，OSMD 重绘后也不会指向旧 DOM
-    $("#osmdContainer").querySelectorAll(".osmd-note-active")
-      .forEach(el => el.classList.remove("osmd-note-active"));
-    indices.forEach(i => {
-      const id = state.staffNoteIds.get(i);
-      if (!id) return;
-      const el = document.getElementById("vf-" + id);
-      if (el) el.classList.add("osmd-note-active");
-    });
+    updateStaffHighlight($("#audio").currentTime || 0);
   }
 
   function markCurrentSystem(sys) {
@@ -696,17 +650,14 @@
       if (el) seek(Number(el.dataset.onset));
     });
     $("#osmdContainer").addEventListener("click", (e) => {
+      // Verovio 的 <g class="note" id="n<index>"> 直接携带全局 index
       let node = e.target;
       const container = $("#osmdContainer");
       while (node && node !== container) {
-        if (node.id) {
-          let idx = state.svgIdToIndex.get(node.id);
-          if (idx == null) idx = state.svgIdToIndex.get(node.id.replace(/-stem$/, ""));
-          if (idx != null) {
-            const n = state.notesByIndex.get(idx);
-            if (n) seek(n.onset);
-            return;
-          }
+        if (/^n\d+$/.test(node.id || "")) {
+          const n = state.notesByIndex.get(Number(node.id.slice(1)));
+          if (n) seek(n.onset);
+          return;
         }
         node = node.parentElement;
       }
@@ -720,7 +671,7 @@
     btn.textContent = "正在生成 A4 分页…";
     btn.disabled = true;
     try {
-      const html = buildPrintHtml(state.result);
+      const html = await buildPrintHtml(state.result);
       const resp = await fetch(`/api/save-print/${state.result.job_id}`, {
         method: "POST",
         headers: { "Content-Type": "text/html; charset=utf-8" },
@@ -737,7 +688,15 @@
     }
   });
 
-  function buildPrintHtml(data) {
+  async function loadEngrave(data) {
+    try {
+      const r = await fetch(`/api/engrave/${data.job_id}`);
+      const e = await r.json();
+      return e.ok ? e : null;
+    } catch (_) { return null; }
+  }
+
+  async function buildPrintHtml(data) {
     const title = esc(data.title || "扒谱结果");
     const css = `
       @page { size: A4 portrait; margin: 12mm 10mm; }
@@ -764,7 +723,8 @@
       .jp-under { height:2mm; display:flex; align-items:flex-start; justify-content:center; }
       .jp-under .bar { width:4mm; border-top:1.5px solid #111; margin-top:0.5mm; }
       .jp-lyric { height:4mm; font-size:9pt; font-family:-apple-system,"PingFang SC",sans-serif; }
-      .staff-svg { width:100%; }
+      .staff-page-svg { width:100%; }
+      .staff-page-svg > svg { width:100%; height:auto; display:block; }
       @media print { body{background:#fff;} .a4-page{box-shadow:none; margin:0; width:auto; min-height:auto; padding:0;} }
     `;
     const sysHtml = state.systemsHtml || buildJianpuHtml(data);
@@ -780,60 +740,21 @@
     }
     if (!jianpuPages) jianpuPages = '<div class="a4-page"><div class="page-title">简谱</div><p>（无内容）</p></div>';
 
-    // 五线谱：把 OSMD 的长 SVG 按 A4 高度切片分页。
-    // 关键：SVG 内容只内联一次，各页用 <use> 引用，避免把上 MB 的内容复制多份。
+    // 五线谱：直接用 Verovio 排好的 A4 分页 SVG（原生按 system 边界分页，不会切断谱行）
+    const eng = state.engrave || await loadEngrave(data);
     let staffPages = "";
-    let svgDefs = "";
-    const svg = $("#osmdContainer svg");
-    if (svg) {
-      const vb = svg.getAttribute("viewBox");
-      const nums = vb ? vb.split(/[\s,]+/).map(Number) : null;
-      const x0 = nums ? nums[0] : 0;
-      const y0 = nums ? nums[1] : 0;
-      const w = nums ? nums[2] : (svg.width?.baseVal?.value || 1000);
-      const totalH = nums ? nums[3] : (svg.height?.baseVal?.value || 1000);
-      svgDefs = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><g id="scoreSrc">${svg.innerHTML}</g></svg>`;
-      // 优先按 OSMD 的 system 边界分页，保证不会把谱行切断
-      const systems = (state.osmd?.graphic?.MusicPages?.[0]?.MusicSystems) || [];
-      const bounds = [];
-      if (systems.length) {
-        const last = systems[systems.length - 1].PositionAndShape;
-        const totalUnits = last.AbsolutePosition.y + last.Size.height + 6;
-        const scale = totalH / totalUnits;
-        systems.forEach(s => {
-          const y = (s.PositionAndShape.AbsolutePosition.y - 2) * scale;
-          bounds.push(Math.max(0, Math.min(totalH, y)));
-        });
-        if (bounds.length) bounds[0] = 0;  // 首页从谱面顶端开始，保留首小节号
-      }
-      const PER_STAFF_PAGE = 4;
-      if (bounds.length > 1) {
-        for (let k = 0; k < bounds.length; k += PER_STAFF_PAGE) {
-          const start = bounds[k];
-          const end = k + PER_STAFF_PAGE < bounds.length ? bounds[k + PER_STAFF_PAGE] : totalH;
-          if (end - start < 10) continue;
-          staffPages += `<div class="a4-page"><div class="page-title">五线谱 · ${title}</div>` +
-            `<svg class="staff-svg" viewBox="${x0} ${y0 + start} ${w} ${end - start}" preserveAspectRatio="xMidYMin meet"><use href="#scoreSrc"/></svg>` +
-            `<div class="page-no">${Math.floor(k / PER_STAFF_PAGE) + 1}</div></div>`;
-        }
-      } else {
-        const pageH = 1000;
-        const nPages = Math.max(1, Math.ceil(totalH / pageH));
-        for (let p = 0; p < nPages; p++) {
-          const y = y0 + p * pageH;
-          const h = Math.min(pageH, totalH - p * pageH);
-          if (h <= 0) break;
-          staffPages += `<div class="a4-page"><div class="page-title">五线谱 · ${title}</div>` +
-            `<svg class="staff-svg" viewBox="${x0} ${y} ${w} ${h}" preserveAspectRatio="xMidYMin meet"><use href="#scoreSrc"/></svg>` +
-            `<div class="page-no">${p + 1}</div></div>`;
-        }
-      }
+    if (eng?.pages?.length) {
+      eng.pages.forEach((svg, i) => {
+        staffPages += `<div class="a4-page"><div class="page-title">五线谱 · ${title}</div>` +
+          `<div class="staff-page-svg">${svg}</div>` +
+          `<div class="page-no">${i + 1} / ${eng.pages.length}</div></div>`;
+      });
     } else {
-      staffPages = `<div class="a4-page"><div class="page-title">五线谱</div><p>（五线谱未渲染，请在视图开关中开启「五线谱」）</p></div>`;
+      staffPages = `<div class="a4-page"><div class="page-title">五线谱</div><p>（五线谱排版未完成）</p></div>`;
     }
 
     return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · A4 打印</title><style>${css}</style></head>
-<body>${svgDefs}<div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
+<body><div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
 <div style="text-align:center;font-size:10pt;margin-bottom:4mm">↑ 五线谱 ↓ 简谱（两种谱式均按 A4 分页）</div>
 ${staffPages}${jianpuPages}</body></html>`;
   }
@@ -997,7 +918,8 @@ ${staffPages}${jianpuPages}</body></html>`;
   window.__gepu = {
     renderResult, buildPrintHtml, buildJianpuHtml,
     loadHistory, openHistory, openJob,
-    getOsmd: () => state.osmd,
+    getEngrave: () => state.engrave,
+    getOsmd: () => state.engrave,  // 兼容旧调用
     getState: () => state,
   };
 })();

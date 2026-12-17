@@ -18,7 +18,7 @@ datas += [
 ]
 
 # 后端模块（webapp 下的 .py）
-for name in ["app", "melody", "score_xml"]:
+for name in ["app", "melody", "score", "score_xml"]:
     datas.append((str(HERE / "webapp" / (name + ".py")), "webapp"))
 
 # choirvoice 包源码
@@ -31,6 +31,18 @@ datas += collect_data_files("basic_pitch", includes=["saved_models/*", "saved_mo
 hiddenimports += ["choirvoice", "choirvoice.transcribe", "choirvoice.voices"]
 hiddenimports += collect_submodules("basic_pitch")
 hiddenimports += ["flask", "flask_cors", "webview", "music21", "mido"]
+
+# Verovio：C++ 排版引擎（A4 分页 + 音符级 timemap），含原生扩展与 SMuFL 字体数据
+try:
+    import verovio as _vrv
+    _vrv_dir = Path(_vrv.__file__).parent
+    datas += collect_data_files("verovio", includes=["data/*", "data/**/*"])
+    datas += [(str(_vrv_dir / "__init__.py"), "verovio"),
+              (str(_vrv_dir / "verovio.py"), "verovio")]
+    binaries += [(str(_vrv_dir / "_verovio.abi3.so"), "verovio")]
+    hiddenimports += ["verovio"]
+except ImportError:
+    pass
 
 # 随 app 打包的静态 ffmpeg，保证换机器也能转码 mp3/mp4
 datas += collect_data_files("imageio_ffmpeg", includes=["binaries/*"])

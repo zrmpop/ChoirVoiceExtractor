@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -216,6 +217,80 @@ def api_transcribe():
     except Exception as exc:
         traceback.print_exc()
         return jsonify({"ok": False, "error": str(exc) or exc.__class__.__name__}), 500
+
+
+@app.route("/api/engrave/<job_id>")
+def api_engrave(job_id: str):
+    """用 Verovio 把任务的 MusicXML 排成 A4 分页 SVG，并给出音符级时间轴。
+
+    返回 pages（每页一个完整 SVG）、timemap（Verovio 原生 on/off 事件，
+    id 就是 MusicXML 的 n<index>，与 result.json 的 index 一致）、
+    note_pages（index → 页码）。结果缓存到任务目录，历史任务也能按需生成。
+    """
+    if not re.fullmatch(r"[0-9a-f]{12}", job_id):
+        return jsonify({"ok": False, "error": "非法任务号"}), 400
+    job_dir = JOBS / job_id
+    xml = job_dir / "score.musicxml"
+    if not xml.is_file():
+        return jsonify({"ok": False, "error": "找不到乐谱文件"}), 404
+    cache = job_dir / "engrave.json"
+    if not cache.is_file():
+        try:
+            # 打包版：Verovio 的原生扩展与字体数据随 app 放在 Resources/verovio/
+            if FROZEN:
+                for _p in (str(BUNDLE_DIR), str(ROOT)):
+                    if _p not in sys.path:
+                        sys.path.insert(0, _p)
+                import importlib
+                importlib.invalidate_caches()
+            import verovio
+        except ImportError as exc:
+            hint = ""
+            if FROZEN:
+                hint = (f" [资源目录 {BUNDLE_DIR}，verovio 目录 {(BUNDLE_DIR / 'verovio').is_dir()}，"
+                        f"sys.path 前 2 项 {sys.path[:2]}]")
+            return jsonify({"ok": False, "error": f"Verovio 不可用：{exc}{hint}"}), 500
+        try:
+            tk = None
+            for _attempt in range(2):
+                _tk = verovio.toolkit()
+                _tk.setOptions({
+                    "pageWidth": 2100, "pageHeight": 2970,   # A4，单位 0.1mm
+                    "pageMarginLeft": 100, "pageMarginRight": 100,
+                    "pageMarginTop": 100, "pageMarginBottom": 100,
+                    "breaks": "auto", "scale": 40,
+                    "header": "none", "footer": "none",  # 页码/页眉由打印 HTML 自己提供
+                })
+                if _tk.loadFile(str(xml)):
+                    tk = _tk
+                    break
+            if tk is None:
+                return jsonify({"ok": False, "error": "Verovio 加载 MusicXML 失败"}), 500
+            count = tk.getPageCount()
+            pages = [tk.renderToSVG(p) for p in range(1, count + 1)]
+            # Verovio 的 timemap 中 n<数字> 即 export_musicxml 写入的全局 index
+            events = []
+            for e in tk.renderToTimemap():
+                def ids(key):
+                    return [int(x[1:]) for x in (e.get(key) or [])
+                            if re.fullmatch(r"n\d+", str(x))]
+                events.append({
+                    "t": round(float(e.get("tstamp", 0)) / 1000.0, 4),
+                    "on": ids("on"), "off": ids("off"),
+                })
+            note_pages: Dict[int, int] = {}
+            for p, svg in enumerate(pages, 1):
+                for m in re.finditer(r'id="n(\d+)"', svg):
+                    note_pages[int(m.group(1))] = p
+            cache.write_text(json.dumps({
+                "ok": True, "job_id": job_id,
+                "page_count": count, "pages": pages,
+                "timemap": events, "note_pages": note_pages,
+            }, ensure_ascii=False), encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return jsonify({"ok": False, "error": f"排版失败：{exc}"}), 500
+    return send_from_directory(str(job_dir), "engrave.json")
 
 
 @app.route("/api/save-print/<job_id>", methods=["POST"])

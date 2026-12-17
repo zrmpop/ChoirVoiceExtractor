@@ -10,6 +10,7 @@
   <header class="topbar">
     <div class="brand">歌谱工坊 <span class="badge">本地运行</span></div>
     <div class="tagline">拖入音频 → 五线谱 / 简谱 + 歌词 → 播放跟随</div>
+    <button class="btn-ghost hist-btn" id="reviewBtn" type="button" title="AI 拿不准的音符，逐条试听确认">AI 校对 <span class="hist-badge review-badge" id="reviewBadge" hidden></span></button>
     <button class="btn-ghost hist-btn" id="histBtn" type="button">历史记录 <span class="hist-badge" id="histBadge" hidden></span></button>
     <button class="btn-ghost about-btn" id="aboutBtn" type="button">关于</button>
   </header>
@@ -173,6 +174,22 @@
     </div>
     <div class="hist-list" id="histList"></div>
     <div class="hist-foot" id="histFoot"></div>
+  </aside>
+
+  <!-- AI 校对：把 AI 拿不准的音符显式列出，逐条试听确认（参考谱流的「待确认」交互） -->
+  <div class="hist-mask" id="reviewMask" hidden></div>
+  <aside class="hist-drawer" id="reviewDrawer" hidden>
+    <div class="hist-head">
+      <div><strong>AI 校对</strong><span class="hist-count" id="reviewCount"></span></div>
+      <button class="btn-ghost" id="reviewClose" type="button">关闭</button>
+    </div>
+    <div class="review-tip">
+      橙色的音 = AI 拿不准，等你确认。点「听一下」跳到该音试听，确认无误后标记已确认。
+      需要改音高 / 时值时，可下载 MusicXML 到 MuseScore 里精修。
+      <button class="btn-ghost" id="reviewNext" type="button">一个一个处理</button>
+    </div>
+    <div class="hist-list" id="reviewList"></div>
+    <div class="hist-foot" id="reviewFoot"></div>
   </aside>
 
   <!-- 关于 / 作者信息 -->

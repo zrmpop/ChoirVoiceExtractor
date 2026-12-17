@@ -25,6 +25,8 @@
     mode: "stack",
     staffWidth: 0,
     karaokeSys: -1,
+    reviewItems: [],   // AI 校对：被标为「拿不准」的音符
+    reviewDone: new Set(),
   };
 
   // Verovio 排版接口必须串行调用：后端的 C++ 全局状态非线程安全，并发请求会
@@ -209,6 +211,10 @@
 
     renderJianpu(data);
     renderLyrics(data);
+    state.reviewItems = buildReviewItems(data);
+    state.reviewDone = new Set();
+    refreshReview();
+    applyReviewMarks();
     await renderStaff(data);
     state.sysIndex = 0;
     markCurrentSystem(0);
@@ -905,7 +911,151 @@ ${staffPages}${jianpuPages}<script>${script}</script></body></html>`;
   $("#histBtn").addEventListener("click", openHistory);
   $("#histClose").addEventListener("click", closeHistory);
   histMask.addEventListener("click", closeHistory);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeHistory(); closeAbout(); } });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeHistory(); closeAbout(); closeReview(); } });
+
+  // ---- AI 校对：把 AI 拿不准的音符显式标出来，逐条试听确认 ----
+  // 参考谱流的「橙色的音 = AI 拿不准」「待确认 N / 其余已自动定稿」交互：
+  // 不假装模型全对，而是把最可疑的一批音符交回给人耳判断。
+  const REVIEW_LIMIT = 20;
+  const reviewDrawer = $("#reviewDrawer");
+  const reviewMask = $("#reviewMask");
+
+  function buildReviewItems(data) {
+    const notes = (data.notes || []).filter(n => !n.is_rest);
+    if (!notes.length) return [];
+    const parts = data.parts || [];
+    const labelOf = v => {
+      const p = parts.find(x => x.voice === v);
+      return p ? p.label : ("声部 " + (v + 1));
+    };
+    // 置信度用相对分位数，避免 Basic Pitch 的绝对值整体偏低导致满屏标橙
+    const conf = notes.map(n => Number(n.confidence)).filter(Number.isFinite);
+    const varied = conf.length > 5 && (Math.max(...conf) - Math.min(...conf)) > 1e-6;
+    let lowCut = -Infinity;
+    if (varied) {
+      const sorted = conf.slice().sort((a, b) => a - b);
+      lowCut = sorted[Math.floor(sorted.length * 0.18)];
+    }
+    // 同声部相邻音高跨超过一个八度：Basic Pitch 常见的八度识别错误
+    const leaps = new Set();
+    const byVoice = new Map();
+    notes.forEach(n => {
+      if (!byVoice.has(n.voice)) byVoice.set(n.voice, []);
+      byVoice.get(n.voice).push(n);
+    });
+    byVoice.forEach(arr => {
+      arr.sort((a, b) => a.onset - b.onset);
+      for (let i = 1; i < arr.length; i++) {
+        if (Math.abs(arr[i].pitch - arr[i - 1].pitch) > 12) {
+          leaps.add(arr[i].index);
+          leaps.add(arr[i - 1].index);
+        }
+      }
+    });
+    const scored = [];
+    notes.forEach(n => {
+      const reasons = [];
+      let score = 0;
+      const c = Number(n.confidence);
+      if (varied && c <= lowCut) {
+        reasons.push(`AI 对这个音把握只有 ${Math.round(c * 100)}%，试听后再定`);
+        score += 2 + (lowCut - c);
+      }
+      if (leaps.has(n.index)) {
+        reasons.push("相邻音高跨超过一个八度，可能是八度识别错误");
+        score += 2;
+      }
+      if (n.duration_beats <= 0.26) {
+        reasons.push("时值只有一个十六分，可能是识别碎片");
+        score += 0.6;
+      }
+      if (!reasons.length) return;
+      scored.push({
+        index: n.index, measure: n.measure, beat: n.beat, voice: n.voice,
+        label: labelOf(n.voice), jianpu: n.jianpu, onset: n.onset,
+        confidence: c, reasons, score,
+      });
+    });
+    scored.sort((a, b) => b.score - a.score || a.onset - b.onset);
+    return scored.slice(0, REVIEW_LIMIT);
+  }
+
+  function refreshReview() {
+    const items = state.reviewItems || [];
+    const pending = items.filter(it => !state.reviewDone.has(it.index));
+    $("#reviewCount").textContent = items.length
+      ? `已确认 ${state.reviewDone.size}/${items.length} · 待确认 ${pending.length}` : "";
+    const badge = $("#reviewBadge");
+    badge.textContent = pending.length || "";
+    badge.hidden = !pending.length;
+    $("#reviewFoot").textContent = items.length
+      ? "其余音符已自动定稿 · 校对状态只保存在本次窗口" : "";
+    const list = $("#reviewList");
+    if (!state.result) {
+      list.innerHTML = '<div class="hist-empty">还没有扒谱结果<br>完成一次扒谱后，这里会列出 AI 拿不准的音符</div>';
+      return;
+    }
+    if (!items.length) {
+      list.innerHTML = '<div class="hist-empty">这份谱没有发现明显可疑的音符</div>';
+      return;
+    }
+    list.innerHTML = items.map((it, i) => `
+      <div class="review-item${state.reviewDone.has(it.index) ? " done" : ""}" data-index="${it.index}">
+        <div class="review-item-title"><span class="review-no">${String(i + 1).padStart(2, "0")}</span>第 ${it.measure} 小节 · 第 ${Math.floor(it.beat) + 1} 拍 · ${esc(it.label)}<span class="review-pitch">${esc(it.jianpu || "")}</span></div>
+        <div class="review-reasons">${it.reasons.slice(0, 2).map(r => `<div>${esc(r)}</div>`).join("")}</div>
+        <div class="review-item-actions">
+          <button class="listen" type="button">听一下</button>
+          <button class="confirm" type="button">${state.reviewDone.has(it.index) ? "已确认 ✓" : "标记已确认"}</button>
+        </div>
+      </div>`).join("");
+  }
+
+  function applyReviewMarks() {
+    const pending = new Set((state.reviewItems || [])
+      .filter(it => !state.reviewDone.has(it.index)).map(it => it.index));
+    state.jpEls.forEach((el, index) => {
+      const on = pending.has(index);
+      el.classList.toggle("jp-uncertain", on);
+      el.title = on ? "AI 拿不准，点顶栏「AI 校对」逐条确认" : "";
+    });
+  }
+
+  function listenTo(onset) {
+    const audio = $("#audio");
+    audio.currentTime = Math.max(0, Number(onset || 0) - 0.25);
+    const p = audio.play();
+    if (p && p.catch) p.catch(() => {});
+  }
+  function openReview() {
+    refreshReview();
+    reviewDrawer.hidden = false;
+    reviewMask.hidden = false;
+  }
+  function closeReview() { reviewDrawer.hidden = true; reviewMask.hidden = true; }
+  $("#reviewBtn").addEventListener("click", openReview);
+  $("#reviewClose").addEventListener("click", closeReview);
+  reviewMask.addEventListener("click", closeReview);
+  $("#reviewList").addEventListener("click", (e) => {
+    const item = e.target.closest(".review-item");
+    if (!item) return;
+    const it = (state.reviewItems || []).find(x => x.index === Number(item.dataset.index));
+    if (!it) return;
+    if (e.target.closest(".confirm")) {
+      if (state.reviewDone.has(it.index)) state.reviewDone.delete(it.index);
+      else state.reviewDone.add(it.index);
+      refreshReview();
+      applyReviewMarks();
+      return;
+    }
+    listenTo(it.onset);
+  });
+  $("#reviewNext").addEventListener("click", () => {
+    const next = (state.reviewItems || []).find(it => !state.reviewDone.has(it.index));
+    if (!next) return;
+    const el = $("#reviewList").querySelector(`.review-item[data-index="${next.index}"]`);
+    if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    listenTo(next.onset);
+  });
 
   // ---- 关于 / 作者信息 ----
   const aboutCard = $("#aboutCard");

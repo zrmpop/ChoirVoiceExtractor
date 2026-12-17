@@ -83,6 +83,7 @@ class ScoreNote:
     lyric: str = ""
     jianpu: str = ""
     octave: int = 0
+    confidence: float = 1.0       # Basic Pitch 原始音符置信度，供前端「AI 校对」标注
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -98,6 +99,7 @@ class ScoreNote:
             "lyric": self.lyric,
             "jianpu": self.jianpu,
             "octave": self.octave,
+            "confidence": round(self.confidence, 4),
         }
 
 
@@ -264,6 +266,7 @@ def build_score(
                         measure=m,
                         beat=g / subdivisions,
                         duration_beats=beats,
+                        confidence=n.confidence,
                     )
                     events.append(ev)
                     all_events.append(ev)

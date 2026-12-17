@@ -137,6 +137,8 @@ body.theater .score-stage { height: calc(100vh - 108px); min-height: 0; }
 .jp-note:hover { background: #eef2ff; }
 .jp-note.active { background: var(--hl); }
 .jp-rest .jp-digit { color: var(--muted); }
+/* AI 校对：橙色的音 = AI 拿不准（只作用于屏幕视图，打印页保持黑白） */
+.jp-uncertain .jp-digit { color: #ea580c; text-decoration: underline dotted #ea580c; text-underline-offset: 2px; }
 .jp-dot-top, .jp-dot-bottom { height: 6px; font-size: calc(var(--jp-fs, 20px) * .45); line-height: 6px; color: var(--ink); white-space: nowrap; }
 .jp-digit { font-size: max(11px, calc(var(--jp-fs, 20px) * .72)); font-weight: 600; line-height: 1.1; white-space: nowrap; }
 .jp-under { height: 5px; display: flex; align-items: flex-start; justify-content: center; min-width: 0; }
@@ -196,6 +198,23 @@ body.theater .score-stage { height: calc(100vh - 108px); min-height: 0; }
 .hist-item-actions button:hover, .hist-item-actions a:hover { border-color: var(--brand); color: var(--brand); }
 .hist-item-actions .del:hover { border-color: #dc2626; color: #dc2626; }
 .hist-foot { flex: none; padding: 10px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+
+/* ---- AI 校对抽屉 ---- */
+.review-badge { background: #ea580c; }
+.review-tip { flex: none; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #fff7ed; color: #9a3412; font-size: 12px; line-height: 1.7; }
+.review-tip .btn-ghost { display: block; margin-top: 8px; padding: 4px 10px; font-size: 12px; }
+.review-item { border: 1px solid #fed7aa; border-left: 3px solid #ea580c; border-radius: 10px; padding: 11px 12px; margin-bottom: 10px; cursor: pointer; transition: background .12s, opacity .12s; }
+.review-item:hover { background: #fff7ed; }
+.review-item.done { border-color: var(--line); border-left-color: var(--ok); opacity: .6; }
+.review-item-title { font-weight: 600; font-size: 13px; }
+.review-no { display: inline-block; min-width: 24px; color: #ea580c; font-size: 11px; font-weight: 700; }
+.review-pitch { float: right; font-family: "Times New Roman", serif; font-size: 15px; color: #ea580c; }
+.review-reasons { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.review-reasons div::before { content: "· "; color: #ea580c; }
+.review-item-actions { display: flex; gap: 6px; margin-top: 9px; }
+.review-item-actions button { padding: 4px 9px; font-size: 11px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; }
+.review-item-actions button:hover { border-color: var(--brand); color: var(--brand); }
+.review-item-actions .confirm:hover { border-color: var(--ok); color: var(--ok); }
 
 /* ---- 关于 / 作者信息 ---- */
 .about-btn { align-self: center; white-space: nowrap; }

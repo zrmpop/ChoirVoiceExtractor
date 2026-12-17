@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Sequence
 
-from choirvoice.voices import Note, assign_voices, get_preset, quantize_notes
+from choirvoice.voices import Note, assign_voices, clean_raw_notes, get_preset, quantize_notes
 
 _MAJOR_STEPS = {0: "1", 2: "2", 4: "3", 5: "4", 7: "5", 9: "6", 11: "7"}
 _ACCIDENTALS = {1: "#1", 3: "b3", 6: "#4", 8: "b6", 10: "b7"}
@@ -137,16 +137,28 @@ def build_score(
     lyrics_text: str = "",
     beats_per_measure: int = 4,
     subdivisions: int = 4,
+    octave_correction: bool = False,
+    octave_weight: float = 0.6,
+    solo_bonus: float = 0.8,
+    octave_dedup: bool = False,
+    merge_gap: float = 0.0,
 ) -> Score:
     """复音音符 → 多声部 → 网格量化 → 分小节编排。"""
     vp = get_preset(preset, voices)
-    assigned = assign_voices(raw_notes, vp)
+    raw = clean_raw_notes(raw_notes, bpm, octave_dedup=octave_dedup, merge_gap=merge_gap)
+    assigned = assign_voices(
+        raw, vp,
+        octave_correction=octave_correction,
+        octave_weight=octave_weight,
+        solo_bonus=solo_bonus,
+    )
     assigned = quantize_notes(assigned, bpm, subdivisions=subdivisions)
 
     grid = 60.0 / max(bpm, 1.0) / subdivisions      # 一个十六分音符的秒数
     measure_len = beats_per_measure * subdivisions * grid
-    max_offset = max((n.offset for n in assigned), default=0.0)
-    n_measures = max(1, int(math.ceil(max_offset / measure_len)) + 1)
+    # 只编排到最后一个真实音符所在小节，裁掉尾部纯休止小节（否则会多出空白打印页）
+    last_onset = max((n.onset for n in assigned), default=0.0)
+    n_measures = max(1, int(math.floor(last_onset / measure_len)) + 1)
 
     # 每个声部：按小节网格生成音符与休止符事件，保证每小节严格填满
     parts: List[Part] = []

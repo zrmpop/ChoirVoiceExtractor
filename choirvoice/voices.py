@@ -179,28 +179,73 @@ def _normalize_notes(notes: Sequence[Note], preset: VoicePreset, merge_gap: floa
     return sorted(result, key=lambda n: (n.voice, n.onset, n.pitch))
 
 
-def quantize_notes(notes: Sequence[Note], bpm: float = 120.0, subdivisions: int = 4) -> List[Note]:
-    """按节拍网格量化音符起点与终点，然后重新整理各声部。"""
-    bpm = float(bpm) if bpm > 0 else 120.0
-    subdivisions = max(1, int(subdivisions))
-    grid = 60.0 / bpm / subdivisions
+def clean_raw_notes(
+    notes: Sequence[Note],
+    bpm: float = 120.0,
+    octave_dedup: bool = False,
+    merge_gap: float = 0.0,
+) -> List[Note]:
+    """Basic Pitch 原始复音音符的通用后处理（在声部分配之前）。
 
-    quantized: List[Note] = []
-    for note in notes:
-        onset = round(note.onset / grid) * grid
-        raw_end = round(note.offset / grid) * grid
-        offset = max(onset + grid, raw_end)
-        quantized.append(replace(note, onset=onset, offset=offset))
+    - octave_dedup: 同一时刻（±60ms）出现相差 12/24 半音的音符时，低音是基频、
+      高音多为泛音重复，保留低音。这正是复音转录典型的八度错误。实验显示它
+      能小幅改善音符密度，但无法区分真实八度齐唱（Bass C3 + Tenor C4），
+      有误删风险，默认关闭。
+    - merge_gap: 同音高且起音间隔不超过该值（秒）的相邻碎片合并成一个长音，
+      避免一个持续的合唱音被切成多个十六分音符。0 表示不合并（对照显示合并
+      会让时值分布明显变差，故默认关闭）。
+    """
+    result = list(notes)
+    if octave_dedup and result:
+        result.sort(key=lambda n: (n.onset, n.pitch))
+        keep: List[Note] = []
+        for n in result:
+            drop = False
+            for prev in reversed(keep):
+                if n.onset - prev.onset > 0.06:
+                    break
+                d = n.pitch - prev.pitch
+                if d in (12, 24):
+                    drop = True
+                    break
+            if not drop:
+                keep.append(n)
+        result = keep
+    if merge_gap > 0 and result:
+        grid = 60.0 / max(bpm, 1.0)
+        cap = min(merge_gap, grid * 0.5)
+        result.sort(key=lambda n: (n.pitch, n.onset))
+        merged: List[Note] = []
+        for n in result:
+            if merged and merged[-1].pitch == n.pitch and n.onset - merged[-1].onset <= cap:
+                prev = merged[-1]
+                merged[-1] = replace(
+                    prev,
+                    offset=max(prev.offset, n.offset),
+                    confidence=max(prev.confidence, n.confidence),
+                )
+                continue
+            merged.append(replace(n))
+        result = merged
+    return sorted(result, key=lambda n: (n.onset, n.pitch))
 
-    # 量化后可能出现同一声部相邻同音，做一次合并与裁切。
-    count = max((n.voice for n in quantized), default=0) + 1
-    dummy = VoicePreset(
-        "quantized",
-        [f"V{i + 1}" for i in range(count)],
-        [0] * count,
-        [127] * count,
-    )
-    return _normalize_notes(quantized, dummy)
+
+_OCTAVE_SHIFTS = (0, -12, 12)
+
+
+def _simultaneity(notes: Sequence[Note], window: float = 0.12) -> List[int]:
+    """每个音符所在「同时发声」的音符数（含自身），用于识别单旋律段落。"""
+    onsets = [n.onset for n in notes]
+    counts: List[int] = []
+    j = 0
+    for i, t in enumerate(onsets):
+        while j < len(onsets) and onsets[j] < t - window:
+            j += 1
+        k = j
+        while k < len(onsets) and onsets[k] <= t + window:
+            k += 1
+        counts.append(k - j)
+    return counts
 
 
 def assign_voices(
@@ -212,14 +257,27 @@ def assign_voices(
     crossing_weight: float = 1.1,
     overlap_weight: float = 5.0,
     spacing_weight: float = 0.6,
+    octave_correction: bool = False,
+    octave_weight: float = 0.6,
+    solo_bonus: float = 0.8,
 ) -> List[Note]:
-    """用 beam search 把复音音符分配到有序声部。声部索引 0 为最低声部。"""
+    """用 beam search 把复音音符分配到有序声部。声部索引 0 为最低声部。
+
+    Basic Pitch 对低音常把基频识别成第一泛音（高八度）。因此提供实验开关
+    octave_correction：把 ±12 半音作为候选一起参与声部竞争，并在单旋律段落
+    给「最低声部 + 下移八度」一点先验。经《Jambo》标准谱量化对照，该策略
+    并未提升音高准确率且使密度指标变差、beam 开销增为 3 倍，故默认关闭，
+    仅保留为可复现实验入口。
+    """
     if not notes:
         return []
 
     ordered = sorted(notes, key=lambda n: (n.onset, n.pitch))
     n = preset.count
     centers = tuple(preset.centers)
+    shifts = _OCTAVE_SHIFTS if octave_correction else (0,)
+    n_shift = len(shifts)
+    simult = _simultaneity(ordered)
     initial = _State(
         last_end=tuple([-1e9] * n),
         last_pitch=centers,
@@ -228,38 +286,54 @@ def assign_voices(
     )
     beam = [initial]
 
-    for note in ordered:
+    for idx, note in enumerate(ordered):
+        solo = simult[idx] <= 1
         candidates: List[_State] = []
         for state in beam:
             for voice in range(n):
-                cost = state.cost + _voice_cost(
-                    note,
-                    voice,
-                    state,
-                    preset,
-                    range_weight,
-                    continuity_weight,
-                    crossing_weight,
-                    overlap_weight,
-                    spacing_weight,
-                )
-                new_end = list(state.last_end)
-                new_pitch = list(state.last_pitch)
-                new_end[voice] = note.offset
-                new_pitch[voice] = float(note.pitch)
-                candidates.append(
-                    _State(
-                        last_end=tuple(new_end),
-                        last_pitch=tuple(new_pitch),
-                        cost=cost,
-                        path=state.path + (voice,),
+                for si, shift in enumerate(shifts):
+                    cand = replace(note, pitch=note.pitch + shift) if shift else note
+                    cost = state.cost + _voice_cost(
+                        cand,
+                        voice,
+                        state,
+                        preset,
+                        range_weight,
+                        continuity_weight,
+                        crossing_weight,
+                        overlap_weight,
+                        spacing_weight,
                     )
-                )
+                    if shift:
+                        cost += octave_weight
+                    # 单旋律段落：优先最低声部；若原音高偏高，允许下移八度进 Bass
+                    if solo:
+                        if voice == 0 and shift == -12:
+                            cost -= solo_bonus
+                        elif voice > 0:
+                            cost += 0.25
+                    new_end = list(state.last_end)
+                    new_pitch = list(state.last_pitch)
+                    new_end[voice] = note.offset
+                    new_pitch[voice] = float(cand.pitch)
+                    # path 编码声部与八度候选，便于回溯时重建音高
+                    code = voice * n_shift + si
+                    candidates.append(
+                        _State(
+                            last_end=tuple(new_end),
+                            last_pitch=tuple(new_pitch),
+                            cost=cost,
+                            path=state.path + (code,),
+                        )
+                    )
         candidates.sort(key=lambda s: s.cost)
         beam = candidates[: max(1, beam_width)]
 
     best = beam[0]
-    assigned = [replace(note, voice=v) for note, v in zip(ordered, best.path)]
+    assigned: List[Note] = []
+    for note, code in zip(ordered, best.path):
+        voice, si = divmod(code, n_shift)
+        assigned.append(replace(note, voice=voice, pitch=note.pitch + shifts[si]))
     return _normalize_notes(assigned, preset)
 
 

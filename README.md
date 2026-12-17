@@ -74,11 +74,45 @@ cp -R "dist/歌谱工坊.app" "."
 - `choirvoice/` — Basic Pitch 扒谱内核与多声部分配
 - `assets/` — app 图标源文件与 `.icns`
 
+## 与标准谱的量化对照
+
+`benchmarks/` + `tools/` 提供一条可复现的评估闭环：基准是 homr（OMR）对《Jambo》PDF 第 3 页（曲谱第 1 页，m1–18）的输出 `benchmarks/jambo_p3_ref.musicxml`，其中 m1–8 为 Bass 独唱引子（单行低音谱、无分声部歧义），用于逐音符评估；m9–18 为三声部，OMR 单 part 混排且按低音谱解读，音高不可靠，只用于密度对照。
+
+```bash
+# 用固化的 Basic Pitch 原始音符复现当前默认配置的 MusicXML
+.venv/bin/python -c "
+import sys; sys.path.insert(0,'.'); sys.path.insert(0,'tools')
+from eval_score import load_raw_notes
+from webapp.score import build_score, export_musicxml
+export_musicxml(build_score(load_raw_notes(),bpm=120.,tonic=4,voices=3,preset='sab'),'/tmp/pred.musicxml','Jambo')"
+.venv/bin/python tools/eval_score.py --pred /tmp/pred.musicxml --json benchmarks/eval_result.json
+# 离线参数扫描 / 转录阈值实验
+.venv/bin/python tools/opt_loop.py
+.venv/bin/python tools/threshold_probe.py
+```
+
+当前结果（`benchmarks/eval_result.json`）：宏观框架一致（4 升 / 4/4 / ♩=120 / SAB 三声部），但**逐音符远未接近**——
+
+| 指标（m1–8 Bass 引子） | 数值 |
+|---|---|
+| 音高 F1（精确 MIDI） | **0.0000** |
+| 音高 F1（±1 半音） | 0.1316 |
+| 起音网格 F1（十六分格） | 0.3611 |
+| 时值分布 L1 距离 | 0.2670 |
+| 每小节音符数 MAE | 2.50 |
+| m1–8 低声部占比（应 1.0） | 0.2045 |
+| m1–18 每小节密度 MAE | 2.39 |
+
+已用同一闭环验证过：beam search 的八度候选/单声部先验、原始音符泛音去重、碎片合并、Basic Pitch 阈值（0.3/0.2 → 0.4/0.3）、`min_note_ms`、`melodia_trick`，**均无法提高音高命中率**（全局 ±12/±24 半音偏移扫描也排除单一八度错误）。结论是瓶颈在 Basic Pitch 的音高提取层（八度错误 + 0.12–0.22s 碎片化，1698 个原始音符对应标准谱约 775 个符头），而非编排层；要达到出版级接近度需更换多声部转录模型或改用 OMR 精标结果导入。上述实验开关均默认关闭，只保留为可复现入口。
+
+> 注意：homr 基准本身有漏检（m7/m8 检出 0 音符），且 OMR 谱号解读存在歧义，因此上述 F1 应视为**下限参考**，而非绝对真值。
+
 ## 局限
 
 这是「AI 提复音音符 + 算法分声部 + 逐字对齐歌词」的**可用初稿**，不是出版级排版：
 
 - 声部分配是依据音域与音高连续性的算法推断，不是训练好的合唱转录模型；声部交叉、同音区仍可能归错
+- 逐音符音高准确率很低（见上节量化对照），编排层调参无法解决，属于 Basic Pitch 模型能力上限
 - 识别密度受音频质量与阈值影响，可在「识别灵敏度」里调整（默认起音 0.3 / 延音 0.2）
 - 节奏边界、歌词对齐建议在 MuseScore 里人工校对
 - 简谱为本工具自绘，五线谱由 Verovio 排版；A4 打印页由前端生成后 Cmd+P 存为 PDF

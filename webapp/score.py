@@ -13,6 +13,51 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Sequence
 
+
+def _use_fresh_voices_from_bundle() -> None:
+    """让打包版也使用磁盘上最新版的 choirvoice.voices。
+
+    PyInstaller 会把 choirvoice.* 编进可执行文件内的 PYZ 归档，frozen
+    importer 优先加载归档里的字节码；因此打包后同步到 Resources/、Frameworks/
+    的新版 .py 并不会被 import 到。score.py 本身不在 PYZ 里（磁盘加载），
+    于是它就成了唯一可靠的注入点：在 frozen 环境下显式从磁盘源码重新加载
+    voices 模块并覆盖 sys.modules，保证编排层与源码仓库一致。
+    """
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    if not getattr(sys, "frozen", False):
+        return
+    here = Path(__file__).resolve()
+    bundle = Path(getattr(sys, "_MEIPASS", ""))
+    candidates = (
+        here.parent.parent / "choirvoice" / "voices.py",
+        bundle / "choirvoice" / "voices.py",
+    )
+    for path in candidates:
+        if not path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location("choirvoice.voices", str(path))
+        if spec is None or spec.loader is None:
+            continue
+        previous = sys.modules.get("choirvoice.voices")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["choirvoice.voices"] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            if previous is not None:
+                sys.modules["choirvoice.voices"] = previous
+            continue
+        pkg = sys.modules.get("choirvoice")
+        if pkg is not None:
+            pkg.voices = module
+        return
+
+
+_use_fresh_voices_from_bundle()
+
 from choirvoice.voices import Note, assign_voices, clean_raw_notes, get_preset, quantize_notes
 
 _MAJOR_STEPS = {0: "1", 2: "2", 4: "3", 5: "4", 7: "5", 9: "6", 11: "7"}

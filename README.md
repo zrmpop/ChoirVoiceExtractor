@@ -117,6 +117,12 @@ export_musicxml(build_score(load_raw_notes(),bpm=120.,tonic=4,voices=3,preset='s
 - 节奏边界、歌词对齐建议在 MuseScore 里人工校对
 - 简谱为本工具自绘，五线谱由 Verovio 排版；A4 打印页由前端生成后 Cmd+P 存为 PDF
 
+## 打包版同步（开发用）
+
+改完源码后运行 `.venv/bin/python tools/sync_app.py`：把源文件同步到两个 `.app` 的 `Frameworks/` 与 `Resources/`（同名文件互为硬链接）、强制重编译 `__pycache__`，并逐一校验一致性；`--check` 只检查不写。**同步后必须 Cmd+Q 完全退出再重新打开 app**，运行中的进程缓存了模块对象。
+
+注意 PyInstaller 会把 `choirvoice.*`、`app`、`melody` 编进可执行文件内的 PYZ 归档，frozen importer 优先加载归档中的字节码，磁盘上覆盖的 `.py` 不会自动生效。`webapp/score.py` 不在 PYZ（磁盘加载），其顶部的 `_use_fresh_voices_from_bundle()` 会在 frozen 环境下显式从磁盘源码重载 `choirvoice.voices`，保证编排层与仓库源码一致。要去掉这层兼容逻辑，需重新执行 PyInstaller 打包以更新归档。
+
 ## 作者
 
 **zrmpop** · https://github.com/zrmpop

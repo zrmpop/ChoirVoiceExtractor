@@ -4,7 +4,7 @@
 
 > macOS 本地扒谱与动态曲谱工具：拖入音频即生成五线谱 / 简谱与歌词，播放时谱面与歌词同步高亮。基于 Basic Pitch + Verovio，全程离线，可打包为独立 `.app`。
 
-**Repository**: https://github.com/zrmpop/ChoirVoiceExtractor.git
+**Repository**: https://github.com/zrmpop/ChoirVoiceExtractor
 **Author**: [zrmpop](https://github.com/zrmpop)
 
 音频不上传云端，所有推理与转码都在本机完成。
@@ -156,3 +156,5 @@ export_musicxml(build_score(load_raw_notes(),bpm=120.,tonic=4,voices=3,preset='s
 ## 作者
 
 **zrmpop** · https://github.com/zrmpop
+
+项目仓库：https://github.com/zrmpop/ChoirVoiceExtractor

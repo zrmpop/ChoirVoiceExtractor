@@ -1,5 +1,7 @@
 """本地 Web 扒谱服务。
 
+项目地址：https://github.com/zrmpop/ChoirVoiceExtractor
+
 提供：
 - 拖入音频 → Basic Pitch 提取主旋律
 - 粘贴/自动识别歌词 → 逐字对齐
@@ -44,6 +46,8 @@ FRONTEND = ROOT  # 同源提供前端
 # 让脚本能 import choirvoice 与 melody
 sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(ROOT))
+
+REPO_URL = "https://github.com/zrmpop/ChoirVoiceExtractor"
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 CORS(app)
@@ -111,7 +115,7 @@ def index():
 
 @app.route("/health")
 def health():
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "repo": REPO_URL})
 
 
 @app.route("/api/transcribe", methods=["POST"])

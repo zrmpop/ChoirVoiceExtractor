@@ -112,6 +112,6 @@ app_bundle = BUNDLE(
         "NSHighResolutionCapable": True,
         "CFBundleDisplayName": "歌谱工坊",
         "CFBundleShortVersionString": "1.0.0",
-        "NSHumanReadableCopyright": "Copyright © 2026 zrmpop. https://github.com/zrmpop",
+        "NSHumanReadableCopyright": "Copyright © 2026 zrmpop. https://github.com/zrmpop/ChoirVoiceExtractor",
     },
 )

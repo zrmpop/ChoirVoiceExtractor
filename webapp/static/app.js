@@ -2,6 +2,7 @@
   "use strict";
 
   const $ = (s) => document.querySelector(s);
+  const REPO_URL = "https://github.com/zrmpop/ChoirVoiceExtractor";
   const MEASURES_PER_SYSTEM = 4;
   const state = {
     file: null,
@@ -908,7 +909,7 @@
     for (let i = 0; i < systems.length; i += PER_PAGE) {
       jianpuPages += `<div class="a4-page" data-kind="jianpu"><div class="page-title">简谱 · 分声部总谱（1=${esc(data.key_name)}　♩=${Math.round(data.bpm)}）</div>`;
       systems.slice(i, i + PER_PAGE).forEach(s => { jianpuPages += s.outerHTML; });
-      jianpuPages += `<div class="page-credit">歌谱工坊 · zrmpop · github.com/zrmpop</div>` +
+      jianpuPages += `<div class="page-credit">歌谱工坊 · zrmpop · ${REPO_URL}</div>` +
         `<div class="page-no">${Math.floor(i / PER_PAGE) + 1}</div></div>`;
     }
     if (!jianpuPages) jianpuPages = '<div class="a4-page" data-kind="jianpu"><div class="page-title">简谱</div><p>（无内容）</p></div>';
@@ -920,7 +921,7 @@
       eng.pages.forEach((svg, i) => {
         staffPages += `<div class="a4-page" data-kind="staff"><div class="page-title">五线谱 · ${title}</div>` +
           `<div class="staff-page-svg">${svg}</div>` +
-          `<div class="page-credit">歌谱工坊 · zrmpop · github.com/zrmpop</div>` +
+          `<div class="page-credit">歌谱工坊 · zrmpop · ${REPO_URL}</div>` +
           `<div class="page-no">${i + 1} / ${eng.pages.length}</div></div>`;
       });
     } else {
@@ -969,7 +970,7 @@
 <button class="scope-btn" type="button" data-scope="jianpu">仅简谱</button>
 <button id="printDo" type="button" onclick="window.print()" title="此工具条不会被打印进 PDF">打印 / 存储为 PDF（Cmd+P）</button>
 <span class="hint" id="scopeHint"></span></div>
-<div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · by zrmpop (github.com/zrmpop) · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
+<div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · by zrmpop (${REPO_URL}) · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
 <div id="scopeNote" style="text-align:center;font-size:10pt;margin-bottom:4mm">↑ 五线谱 ↓ 简谱（两种谱式均按 A4 分页）</div>
 ${staffPages}${jianpuPages}<script>${script}</script></body></html>`;
   }

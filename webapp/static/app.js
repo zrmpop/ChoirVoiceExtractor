@@ -27,6 +27,11 @@
     karaokeSys: -1,
   };
 
+  // Verovio 排版接口必须串行调用：后端的 C++ 全局状态非线程安全，并发请求会
+  // 污染整个 app 进程，之后所有排版都失败且只能重启恢复。这里做请求队列 + 按任务缓存。
+  let engraveQueue = Promise.resolve();
+  const engraveCache = new Map();
+
   // 等一帧让结果面板真正可见/宽度定下来；后台或离屏窗口 rAF 可能不触发，故加超时兜底
   function nextPaint() {
     return new Promise(resolve => {
@@ -218,9 +223,8 @@
     const container = $("#osmdContainer");
     container.innerHTML = "";
     try {
-      const resp = await fetch(`/api/engrave/${data.job_id}`);
-      const eng = await resp.json();
-      if (!eng.ok) throw new Error(eng.error || "排版失败");
+      const eng = await loadEngrave(data);
+      if (!eng) throw new Error("Verovio 排版暂不可用，请点下方「重试」");
       state.engrave = eng;
       state.tmIds = buildTimemapIndex();
       container.innerHTML = eng.pages.map((svg, i) =>
@@ -230,9 +234,17 @@
       ensureStaffCursor();
       observeStaffResize();
     } catch (e) {
-      container.innerHTML = '<div class="lyric-empty">五线谱排版失败：' + e.message + '</div>';
+      container.innerHTML = '<div class="lyric-empty staff-error">五线谱排版失败：' + esc(e.message) +
+        '<div class="staff-error-hint">可先点「重试」；若持续失败，请 Cmd+Q 完全退出并重新打开 app。</div>' +
+        '<button type="button" class="btn-ghost staff-retry" id="staffRetry">重试排版</button></div>';
       state.engrave = null;
       state.staffSystems = [];
+      const retry = container.querySelector("#staffRetry");
+      if (retry) retry.addEventListener("click", () => {
+        if (!state.result) return;
+        invalidateEngrave(state.result.job_id);
+        renderStaff(state.result);
+      });
     }
   }
 
@@ -702,13 +714,22 @@
     }
   });
 
-  async function loadEngrave(data) {
-    try {
-      const r = await fetch(`/api/engrave/${data.job_id}`);
-      const e = await r.json();
-      return e.ok ? e : null;
-    } catch (_) { return null; }
+  function loadEngrave(data) {
+    const id = data.job_id;
+    if (engraveCache.has(id)) return engraveCache.get(id);
+    const p = engraveQueue.then(async () => {
+      try {
+        const r = await fetch(`/api/engrave/${id}`);
+        const e = await r.json();
+        return e.ok ? e : null;
+      } catch (_) { return null; }
+    });
+    engraveQueue = p.catch(() => null);
+    engraveCache.set(id, p);
+    return p;
   }
+
+  function invalidateEngrave(id) { engraveCache.delete(id); }
 
   async function buildPrintHtml(data, scope = "all") {
     if (!PRINT_SCOPE_LABEL[scope]) scope = "all";

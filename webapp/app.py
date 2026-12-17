@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import traceback
 import uuid
 from datetime import datetime
@@ -46,6 +47,10 @@ sys.path.insert(0, str(ROOT))
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 CORS(app)
+
+# Verovio 的 C++ 全局状态不是线程安全的：Flask threaded=True 时并发排版会污染
+# 整个进程，之后所有 loadFile/loadData 立即返回 False，只有重启 app 才能恢复。
+_ENGRAVE_LOCK = threading.Lock()
 
 
 def find_ffmpeg() -> Optional[str]:
@@ -235,61 +240,72 @@ def api_engrave(job_id: str):
         return jsonify({"ok": False, "error": "找不到乐谱文件"}), 404
     cache = job_dir / "engrave.json"
     if not cache.is_file():
-        try:
-            # 打包版：Verovio 的原生扩展与字体数据随 app 放在 Resources/verovio/
-            if FROZEN:
-                for _p in (str(BUNDLE_DIR), str(ROOT)):
-                    if _p not in sys.path:
-                        sys.path.insert(0, _p)
-                import importlib
-                importlib.invalidate_caches()
-            import verovio
-        except ImportError as exc:
-            hint = ""
-            if FROZEN:
-                hint = (f" [资源目录 {BUNDLE_DIR}，verovio 目录 {(BUNDLE_DIR / 'verovio').is_dir()}，"
-                        f"sys.path 前 2 项 {sys.path[:2]}]")
-            return jsonify({"ok": False, "error": f"Verovio 不可用：{exc}{hint}"}), 500
-        try:
-            tk = None
-            for _attempt in range(2):
-                _tk = verovio.toolkit()
-                _tk.setOptions({
-                    "pageWidth": 2100, "pageHeight": 2970,   # A4，单位 0.1mm
-                    "pageMarginLeft": 100, "pageMarginRight": 100,
-                    "pageMarginTop": 100, "pageMarginBottom": 100,
-                    "breaks": "auto", "scale": 40,
-                    "header": "none", "footer": "none",  # 页码/页眉由打印 HTML 自己提供
-                })
-                if _tk.loadFile(str(xml)):
-                    tk = _tk
-                    break
-            if tk is None:
-                return jsonify({"ok": False, "error": "Verovio 加载 MusicXML 失败"}), 500
-            count = tk.getPageCount()
-            pages = [tk.renderToSVG(p) for p in range(1, count + 1)]
-            # Verovio 的 timemap 中 n<数字> 即 export_musicxml 写入的全局 index
-            events = []
-            for e in tk.renderToTimemap():
-                def ids(key):
-                    return [int(x[1:]) for x in (e.get(key) or [])
-                            if re.fullmatch(r"n\d+", str(x))]
-                events.append({
-                    "t": round(float(e.get("tstamp", 0)) / 1000.0, 4),
-                    "on": ids("on"), "off": ids("off"),
-                })
-            note_pages: Dict[int, int] = {}
-            for p, svg in enumerate(pages, 1):
-                for m in re.finditer(r'id="n(\d+)"', svg):
-                    note_pages[int(m.group(1))] = p
-            cache.write_text(json.dumps({
-                "ok": True, "job_id": job_id,
-                "page_count": count, "pages": pages,
-                "timemap": events, "note_pages": note_pages,
-            }, ensure_ascii=False), encoding="utf-8")
-        except Exception as exc:  # noqa: BLE001
-            traceback.print_exc()
-            return jsonify({"ok": False, "error": f"排版失败：{exc}"}), 500
+        # 串行排版：见 _ENGRAVE_LOCK 说明。拿到锁后复查缓存，避免排队期间重复计算。
+        with _ENGRAVE_LOCK:
+            if not cache.is_file():
+                try:
+                    # 打包版：Verovio 的原生扩展与字体数据随 app 放在 Resources/verovio/
+                    if FROZEN:
+                        for _p in (str(BUNDLE_DIR), str(ROOT)):
+                            if _p not in sys.path:
+                                sys.path.insert(0, _p)
+                        import importlib
+                        importlib.invalidate_caches()
+                    import verovio
+                except ImportError as exc:
+                    hint = ""
+                    if FROZEN:
+                        hint = (f" [资源目录 {BUNDLE_DIR}，verovio 目录 {(BUNDLE_DIR / 'verovio').is_dir()}，"
+                                f"sys.path 前 2 项 {sys.path[:2]}]")
+                    return jsonify({"ok": False, "error": f"Verovio 不可用：{exc}{hint}"}), 500
+                try:
+                    # 用字符串加载，绕开 frozen 环境下工作目录/资源路径对文件读取的影响；
+                    # loadFile 仅作兜底。
+                    xml_text = xml.read_text(encoding="utf-8")
+                    tk = None
+                    for _attempt in range(2):
+                        _tk = verovio.toolkit()
+                        _tk.setOptions({
+                            "pageWidth": 2100, "pageHeight": 2970,   # A4，单位 0.1mm
+                            "pageMarginLeft": 100, "pageMarginRight": 100,
+                            "pageMarginTop": 100, "pageMarginBottom": 100,
+                            "breaks": "auto", "scale": 40,
+                            "header": "none", "footer": "none",  # 页码/页眉由打印 HTML 自己提供
+                        })
+                        if _tk.loadData(xml_text) or _tk.loadFile(str(xml)):
+                            tk = _tk
+                            break
+                    if tk is None:
+                        return jsonify({"ok": False, "error":
+                                        f"Verovio 加载 MusicXML 失败（已重试 2 次，{len(xml_text)} 字符）；"
+                                        "若持续出现请完全退出并重新打开 app"}), 500
+                    count = tk.getPageCount()
+                    pages = [tk.renderToSVG(p) for p in range(1, count + 1)]
+                    # Verovio 的 timemap 中 n<数字> 即 export_musicxml 写入的全局 index
+                    events = []
+                    for e in tk.renderToTimemap():
+                        def ids(key):
+                            return [int(x[1:]) for x in (e.get(key) or [])
+                                    if re.fullmatch(r"n\d+", str(x))]
+                        events.append({
+                            "t": round(float(e.get("tstamp", 0)) / 1000.0, 4),
+                            "on": ids("on"), "off": ids("off"),
+                        })
+                    note_pages: Dict[int, int] = {}
+                    for p, svg in enumerate(pages, 1):
+                        for m in re.finditer(r'id="n(\d+)"', svg):
+                            note_pages[int(m.group(1))] = p
+                    payload = json.dumps({
+                        "ok": True, "job_id": job_id,
+                        "page_count": count, "pages": pages,
+                        "timemap": events, "note_pages": note_pages,
+                    }, ensure_ascii=False)
+                    tmp = cache.with_name(cache.name + ".tmp")
+                    tmp.write_text(payload, encoding="utf-8")
+                    tmp.replace(cache)
+                except Exception as exc:  # noqa: BLE001
+                    traceback.print_exc()
+                    return jsonify({"ok": False, "error": f"排版失败：{exc}"}), 500
     return send_from_directory(str(job_dir), "engrave.json")
 
 

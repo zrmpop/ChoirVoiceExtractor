@@ -123,6 +123,8 @@ export_musicxml(build_score(load_raw_notes(),bpm=120.,tonic=4,voices=3,preset='s
 
 注意 PyInstaller 会把 `choirvoice.*`、`app`、`melody` 编进可执行文件内的 PYZ 归档，frozen importer 优先加载归档中的字节码，磁盘上覆盖的 `.py` 不会自动生效。`webapp/score.py` 不在 PYZ（磁盘加载），其顶部的 `_use_fresh_voices_from_bundle()` 会在 frozen 环境下显式从磁盘源码重载 `choirvoice.voices`，保证编排层与仓库源码一致。要去掉这层兼容逻辑，需重新执行 PyInstaller 打包以更新归档。
 
+**Verovio 并发坑**：Verovio 的 C++ 全局状态非线程安全，Flask `threaded=True` 下若有多个 `/api/engrave/<id>` 请求并发进入，会污染整个进程 —— 之后所有 `loadFile`/`loadData` 立即返回 False，界面显示「五线谱排版失败」，且只能完全退出并重新打开 app 才能恢复。实测复现：4 个并发请求后，后续串行请求也全部失败；重启后同一 XML 0.46s 正常出 14 页。因此后端用 `_ENGRAVE_LOCK` 串行化排版全流程（双检缓存 + 临时文件原子替换），前端 `loadEngrave()` 用请求队列 + 按任务缓存保证排版接口不会被并发调用，并在失败面板提供「重试排版」。后端锁需要重新打包才会进入 PYZ；前端队列与重试按钮通过静态文件同步即可对现有 `.app` 生效。
+
 ## 作者
 
 **zrmpop** · https://github.com/zrmpop

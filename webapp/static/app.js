@@ -994,7 +994,6 @@ ${staffPages}${jianpuPages}<script>${script}</script></body></html>`;
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeHistory(); closeAbout(); closeReview(); } });
 
   // ---- AI 校对：把 AI 拿不准的音符显式标出来，逐条试听确认 ----
-  // 参考谱流的「橙色的音 = AI 拿不准」「待确认 N / 其余已自动定稿」交互：
   // 不假装模型全对，而是把最可疑的一批音符交回给人耳判断。
   const REVIEW_LIMIT = 20;
   const reviewDrawer = $("#reviewDrawer");

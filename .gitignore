@@ -13,6 +13,12 @@ release_assets/
 assets/icon.iconset/
 assets/candidates/
 
+# 内部评估数据与实验脚本（本地保留，不发布）
+benchmarks/
+tools/eval_score.py
+tools/opt_loop.py
+tools/threshold_probe.py
+
 # 运行时数据
 webapp/jobs/
 jobs/

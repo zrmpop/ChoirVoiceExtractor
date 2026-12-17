@@ -322,7 +322,26 @@
     const total = data.measures || 0;
     let html = "";
     for (let m0 = 1; m0 <= total; m0 += MEASURES_PER_SYSTEM) {
-      html += '<div class="jp-system">';
+      const mEnd = Math.min(m0 + MEASURES_PER_SYSTEM, total + 1);
+      // 小节宽度按「该小节各声部最大音符数」加权，保证三声部小节线上下对齐，
+      // 同时让密集小节拿到足够宽度（等宽分配时 14 音符的小节必然溢出 A4）。
+      const weights = [];
+      let maxRowTotal = 1;
+      for (let pi = parts.length - 1; pi >= 0; pi--) {
+        const measures = parts[pi].measures || [];
+        let rowTotal = 0;
+        for (let m = m0; m < mEnd; m++) {
+          const c = ((measures[m - 1]) || []).length;
+          const k = m - m0;
+          weights[k] = Math.max(weights[k] || 1, c, 2);
+          rowTotal += c;
+        }
+        maxRowTotal = Math.max(maxRowTotal, rowTotal);
+      }
+      // 字号按该 system 最密的一行自适应：A4 简谱可用宽约 166mm，
+      // 每音符约 166/maxRowTotal mm，留出 "b7" 两字符与减时线的余量。
+      const fs = Math.max(9, Math.min(15, 400 / maxRowTotal));
+      html += `<div class="jp-system" style="--jp-fs:${fs.toFixed(1)}pt">`;
       html += '<div class="jp-system-head">';
       html += `<span class="jp-system-no">${m0}</span>`;
       html += `<span class="jp-key-tag">1=${data.key_name}　♩=${Math.round(data.bpm)}</span>`;
@@ -333,9 +352,9 @@
         html += '<div class="jp-part-row">';
         html += `<span class="jp-part-name" title="${esc(p.label)}">${esc(p.label.slice(0, 1))}</span>`;
         html += '<div class="jp-measures">';
-        for (let m = m0; m < Math.min(m0 + MEASURES_PER_SYSTEM, total + 1); m++) {
+        for (let m = m0; m < mEnd; m++) {
           const events = (p.measures && p.measures[m - 1]) || [];
-          html += '<div class="jp-measure"><div class="jp-notes">';
+          html += `<div class="jp-measure" style="flex:${weights[m - m0]} 1 0"><div class="jp-notes">`;
           events.forEach(ev => {
             const idx = ev.is_rest ? "" : ` data-index="${ev.index}"`;
             const cls = ev.is_rest ? "jp-note jp-rest" : "jp-note";
@@ -748,19 +767,21 @@
       .page-credit { position:absolute; bottom:4mm; left:8mm; font-size:8pt; color:#999; }
       @media print { .page-credit { left:0; bottom:2mm; } }
       .page-title { font-size:11pt; font-weight:600; margin:0 0 3mm; border-bottom:1px solid #ccc; padding-bottom:1mm; }
-      .jp-system { margin:0 0 5mm; }
+      .jp-system { margin:0 0 5mm; max-width:100%; overflow:hidden; }
       .jp-system-head { font-size:9pt; color:#555; display:flex; justify-content:space-between; border-bottom:1px solid #ddd; margin-bottom:1mm; }
-      .jp-part-row { display:flex; align-items:stretch; margin:0.5mm 0; }
-      .jp-part-name { width:8mm; font-size:10pt; font-weight:600; display:flex; align-items:center; }
-      .jp-measures { display:flex; flex:1; }
-      .jp-measure { flex:1; border-left:1px solid #333; padding-left:1mm; }
-      .jp-notes { display:flex; align-items:flex-end; min-height:9mm; }
-      .jp-note { display:flex; flex-direction:column; align-items:center; flex:1; font-family:"Times New Roman",serif; }
-      .jp-digit { font-size:15pt; font-weight:600; line-height:1.1; }
-      .jp-dot-top,.jp-dot-bottom { height:2mm; font-size:9pt; line-height:2mm; }
-      .jp-under { height:2mm; display:flex; align-items:flex-start; justify-content:center; }
-      .jp-under .bar { width:4mm; border-top:1.5px solid #111; margin-top:0.5mm; }
-      .jp-lyric { height:4mm; font-size:9pt; font-family:-apple-system,"PingFang SC",sans-serif; }
+      .jp-part-row { display:flex; align-items:stretch; margin:0.5mm 0; min-width:0; }
+      .jp-part-name { width:8mm; flex:none; font-size:10pt; font-weight:600; display:flex; align-items:center; }
+      .jp-measures { display:flex; flex:1 1 0; min-width:0; }
+      .jp-measure { flex:1 1 0; min-width:0; border-left:1px solid #333; padding-left:0.8mm; }
+      .jp-notes { display:flex; align-items:flex-end; min-width:0; min-height:9mm; }
+      .jp-note { display:flex; flex-direction:column; align-items:center; flex:1 1 0; min-width:0;
+                 overflow:hidden; font-family:"Times New Roman",serif; }
+      .jp-digit { font-size:var(--jp-fs,15pt); font-weight:600; line-height:1.1; white-space:nowrap; }
+      .jp-dot-top,.jp-dot-bottom { height:2mm; font-size:calc(var(--jp-fs,15pt) * .6); line-height:2mm; white-space:nowrap; }
+      .jp-under { height:2mm; display:flex; align-items:flex-start; justify-content:center; min-width:0; }
+      .jp-under .bar { width:42%; max-width:4mm; border-top:1.5px solid #111; margin-top:0.5mm; }
+      .jp-lyric { height:4mm; font-size:min(9pt, calc(var(--jp-fs,15pt) * .7));
+                  font-family:-apple-system,"PingFang SC",sans-serif; white-space:nowrap; overflow:hidden; }
       .staff-page-svg { width:100%; }
       .staff-page-svg > svg { width:100%; height:auto; display:block; }
       .print-toolbar { position:sticky; top:0; z-index:20; display:flex; gap:12px; align-items:center;

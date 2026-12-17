@@ -709,6 +709,8 @@
                  box-shadow:0 2px 10px rgba(0,0,0,.12); page-break-after:always; position:relative; }
       .a4-page:last-child { page-break-after:auto; }
       .page-no { position:absolute; bottom:4mm; right:8mm; font-size:9pt; color:#888; }
+      .page-credit { position:absolute; bottom:4mm; left:8mm; font-size:8pt; color:#999; }
+      @media print { .page-credit { left:0; bottom:2mm; } }
       .page-title { font-size:11pt; font-weight:600; margin:0 0 3mm; border-bottom:1px solid #ccc; padding-bottom:1mm; }
       .jp-system { margin:0 0 5mm; }
       .jp-system-head { font-size:9pt; color:#555; display:flex; justify-content:space-between; border-bottom:1px solid #ddd; margin-bottom:1mm; }
@@ -736,7 +738,8 @@
     for (let i = 0; i < systems.length; i += PER_PAGE) {
       jianpuPages += `<div class="a4-page"><div class="page-title">简谱 · 分声部总谱（1=${esc(data.key_name)}　♩=${Math.round(data.bpm)}）</div>`;
       systems.slice(i, i + PER_PAGE).forEach(s => { jianpuPages += s.outerHTML; });
-      jianpuPages += `<div class="page-no">${Math.floor(i / PER_PAGE) + 1}</div></div>`;
+      jianpuPages += `<div class="page-credit">歌谱工坊 · zrmpop · github.com/zrmpop</div>` +
+        `<div class="page-no">${Math.floor(i / PER_PAGE) + 1}</div></div>`;
     }
     if (!jianpuPages) jianpuPages = '<div class="a4-page"><div class="page-title">简谱</div><p>（无内容）</p></div>';
 
@@ -747,6 +750,7 @@
       eng.pages.forEach((svg, i) => {
         staffPages += `<div class="a4-page"><div class="page-title">五线谱 · ${title}</div>` +
           `<div class="staff-page-svg">${svg}</div>` +
+          `<div class="page-credit">歌谱工坊 · zrmpop · github.com/zrmpop</div>` +
           `<div class="page-no">${i + 1} / ${eng.pages.length}</div></div>`;
       });
     } else {
@@ -754,7 +758,7 @@
     }
 
     return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · A4 打印</title><style>${css}</style></head>
-<body><div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
+<body><div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · by zrmpop (github.com/zrmpop) · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
 <div style="text-align:center;font-size:10pt;margin-bottom:4mm">↑ 五线谱 ↓ 简谱（两种谱式均按 A4 分页）</div>
 ${staffPages}${jianpuPages}</body></html>`;
   }
@@ -775,7 +779,16 @@ ${staffPages}${jianpuPages}</body></html>`;
   $("#histBtn").addEventListener("click", openHistory);
   $("#histClose").addEventListener("click", closeHistory);
   histMask.addEventListener("click", closeHistory);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeHistory(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeHistory(); closeAbout(); } });
+
+  // ---- 关于 / 作者信息 ----
+  const aboutCard = $("#aboutCard");
+  const aboutMask = $("#aboutMask");
+  function openAbout() { aboutCard.hidden = false; aboutMask.hidden = false; }
+  function closeAbout() { aboutCard.hidden = true; aboutMask.hidden = true; }
+  $("#aboutBtn").addEventListener("click", openAbout);
+  $("#aboutClose").addEventListener("click", closeAbout);
+  aboutMask.addEventListener("click", closeAbout);
 
   function histTime(iso) {
     const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(iso || "");

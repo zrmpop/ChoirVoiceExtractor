@@ -11,6 +11,7 @@
     <div class="brand">歌谱工坊 <span class="badge">本地运行</span></div>
     <div class="tagline">拖入音频 → 五线谱 / 简谱 + 歌词 → 播放跟随</div>
     <button class="btn-ghost hist-btn" id="histBtn" type="button">历史记录 <span class="hist-badge" id="histBadge" hidden></span></button>
+    <button class="btn-ghost about-btn" id="aboutBtn" type="button">关于</button>
   </header>
 
   <main class="layout">
@@ -166,6 +167,22 @@
     <div class="hist-list" id="histList"></div>
     <div class="hist-foot" id="histFoot"></div>
   </aside>
+
+  <!-- 关于 / 作者信息 -->
+  <div class="about-mask" id="aboutMask" hidden></div>
+  <div class="about-card" id="aboutCard" hidden role="dialog" aria-label="关于歌谱工坊">
+    <div class="about-head"><strong>关于 歌谱工坊</strong><button class="btn-ghost" id="aboutClose" type="button">关闭</button></div>
+    <div class="about-body">
+      <div class="about-ver">ChoirVoiceExtractor · v1.0.0 · macOS 本地运行</div>
+      <dl>
+        <dt>作者</dt><dd>zrmpop · <a href="https://github.com/zrmpop" target="_blank" rel="noopener">https://github.com/zrmpop</a></dd>
+        <dt>仓库</dt><dd><a href="https://github.com/zrmpop/ChoirVoiceExtractor.git" target="_blank" rel="noopener">github.com/zrmpop/ChoirVoiceExtractor</a></dd>
+        <dt>技术</dt><dd>Basic Pitch（CoreML 本地推理）· beam search 分声部 · Verovio 排版</dd>
+        <dt>隐私</dt><dd>音频不上传云端，全部推理与转码在本机完成</dd>
+      </dl>
+      <div class="about-copy">Copyright © 2026 zrmpop</div>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

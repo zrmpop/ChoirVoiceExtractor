@@ -1,6 +1,6 @@
 # 歌谱工坊 · ChoirVoiceExtractor
 
-![App 图标](assets/icon_master.png)
+<img src="assets/icon_thumb.png" width="112" alt="App 图标">
 
 > macOS 本地扒谱与动态曲谱工具：拖入音频即生成五线谱 / 简谱与歌词，播放时谱面与歌词同步高亮。基于 Basic Pitch + Verovio，全程离线，可打包为独立 `.app`。
 

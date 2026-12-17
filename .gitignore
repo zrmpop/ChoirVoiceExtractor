@@ -8,6 +8,7 @@ __pycache__/
 build/
 dist/
 dist_new/
+release_assets/
 *.app/
 assets/icon.iconset/
 assets/candidates/

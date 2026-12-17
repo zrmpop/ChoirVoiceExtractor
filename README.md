@@ -27,7 +27,18 @@
 
 ## 快速开始
 
-### 双击 .app（推荐）
+### 下载现成版本（推荐）
+
+从 [Releases](https://github.com/zrmpop/ChoirVoiceExtractor/releases/latest) 下载 `GePuGongFang-v1.0.0-macOS-Intel.zip`（218 MB），解压得到 `歌谱工坊.app`，拖入「应用程序」即可双击使用，无需安装 Python。
+
+- 仅 **Intel (x86_64)** 架构；Apple Silicon Mac 需先安装 Rosetta 2（`softwareupdate --install-rosetta`）
+- 未做 Apple 签名 / 公证，首次打开请右键 app →「打开」，或执行 `xattr -d com.apple.quarantine /Applications/歌谱工坊.app`
+- 扒谱 / 出谱 / 打印全程离线；仅「歌词自动识别」首次需联网下载 base 模型（约 145 MB）
+- SHA-256：`2496e93d409d663e31e002d42a7d0003f50520dcde39bb8b8e6e2809dae83900`
+
+仓库源码不含 `.app`（体积原因），从源码自行打包的方法见下文。
+
+### 使用本地已打包的 .app
 
 双击项目根目录的 `歌谱工坊.app`，会弹出独立应用窗口。首次打开若提示「来自身份不明的开发者」：右键 app →「打开」→ 再点「打开」即可。
 

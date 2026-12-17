@@ -233,6 +233,7 @@
       computeStaffSystems();
       ensureStaffCursor();
       observeStaffResize();
+      applyStaffFit();
     } catch (e) {
       container.innerHTML = '<div class="lyric-empty staff-error">五线谱排版失败：' + esc(e.message) +
         '<div class="staff-error-hint">可先点「重试」；若持续失败，请 Cmd+Q 完全退出并重新打开 app。</div>' +
@@ -250,8 +251,19 @@
 
   // Verovio 的 SVG 是静态的（一次排版、按需缓存），布局变化只靠 CSS 缩放，无需重绘或重新映射
   function observeStaffRedraw() {}
+  // 五线谱 A4 页默认按面板宽度铺满（适合细看）；「适应页面」改为按面板高度缩放，一屏看整页
+  function applyStaffFit() {
+    const fit = $("#paneStaff").dataset.fit === "page";
+    const scroller = $("#staffScroll");
+    const h = Math.max(160, (scroller ? scroller.clientHeight : 0) - 24);
+    $("#osmdContainer").querySelectorAll(".staff-page > svg").forEach(svg => {
+      if (fit) { svg.style.height = h + "px"; svg.style.width = "auto"; }
+      else { svg.style.height = ""; svg.style.width = ""; }
+    });
+  }
   function rerenderStaff() {
     if (!state.engrave) return;
+    applyStaffFit();
     computeStaffSystems();
     applyHighlights();
   }
@@ -1040,6 +1052,23 @@ ${staffPages}${jianpuPages}<script>${script}</script></body></html>`;
   bindClickSeek();
   bindScrollSync();
   refreshBadge();
+
+  $("#theaterBtn").addEventListener("click", () => {
+    const on = document.body.classList.toggle("theater");
+    $("#theaterBtn").textContent = on ? "退出专注" : "专注谱面";
+    $("#theaterBtn").classList.toggle("active", on);
+    requestAnimationFrame(() => rerenderStaff());
+  });
+
+  $("#staffFitBtn").addEventListener("click", () => {
+    const pane = $("#paneStaff");
+    const on = pane.dataset.fit !== "page";
+    pane.dataset.fit = on ? "page" : "width";
+    $("#staffFitBtn").textContent = on ? "按宽度" : "适应页面";
+    $("#staffFitBtn").classList.toggle("active", on);
+    applyStaffFit();
+    rerenderStaff();
+  });
 
   // 从 A4 打印页点「返回主页面」会带 ?job=<id>，自动恢复刚才的三视图结果
   const backJob = new URLSearchParams(location.search).get("job");

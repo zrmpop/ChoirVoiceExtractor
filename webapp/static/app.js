@@ -727,6 +727,15 @@
       .jp-lyric { height:4mm; font-size:9pt; font-family:-apple-system,"PingFang SC",sans-serif; }
       .staff-page-svg { width:100%; }
       .staff-page-svg > svg { width:100%; height:auto; display:block; }
+      .print-toolbar { position:sticky; top:0; z-index:20; display:flex; gap:12px; align-items:center;
+                       padding:8px 14px; background:#fff; border-bottom:1px solid #ddd;
+                       font-family:-apple-system,"PingFang SC",sans-serif; font-size:10pt; }
+      .print-toolbar a { color:#2563eb; text-decoration:none; font-weight:600; }
+      .print-toolbar a:hover { text-decoration:underline; }
+      .print-toolbar button { border:1px solid #ccc; background:#f7f7f8; border-radius:6px;
+                              padding:4px 10px; font-size:10pt; cursor:pointer; }
+      .print-toolbar .hint { margin-left:auto; color:#888; font-size:9pt; }
+      @media print { .print-toolbar { display:none !important; } }
       @media print { body{background:#fff;} .a4-page{box-shadow:none; margin:0; width:auto; min-height:auto; padding:0;} }
     `;
     const sysHtml = state.systemsHtml || buildJianpuHtml(data);
@@ -757,8 +766,12 @@
       staffPages = `<div class="a4-page"><div class="page-title">五线谱</div><p>（五线谱排版未完成）</p></div>`;
     }
 
+    const backUrl = `/?job=${encodeURIComponent(data.job_id || "")}`;
     return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · A4 打印</title><style>${css}</style></head>
-<body><div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · by zrmpop (github.com/zrmpop) · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
+<body><div class="print-toolbar"><a href="${backUrl}">← 返回主页面</a>
+<button type="button" onclick="window.print()">打印 / 存储为 PDF（Cmd+P）</button>
+<span class="hint">此工具条不会被打印</span></div>
+<div class="bar-top"><h1>${title}</h1><div class="sub">歌谱工坊 · by zrmpop (github.com/zrmpop) · ${data.parts.length} 声部 · ${data.measures} 小节 · 1=${esc(data.key_name)} · ♩=${Math.round(data.bpm)}　|　Cmd+P 可存储为 PDF</div></div>
 <div style="text-align:center;font-size:10pt;margin-bottom:4mm">↑ 五线谱 ↓ 简谱（两种谱式均按 A4 分页）</div>
 ${staffPages}${jianpuPages}</body></html>`;
   }
@@ -926,6 +939,10 @@ ${staffPages}${jianpuPages}</body></html>`;
   bindClickSeek();
   bindScrollSync();
   refreshBadge();
+
+  // 从 A4 打印页点「返回主页面」会带 ?job=<id>，自动恢复刚才的三视图结果
+  const backJob = new URLSearchParams(location.search).get("job");
+  if (backJob) openJob(backJob);
 
   // 调试/复现用：允许从已有 result.json 直接渲染一次结果
   window.__gepu = {
